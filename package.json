@@ -1,0 +1,21 @@
+{
+  "name": "logiconnect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LogiConnect - digital logistics collaboration platform connecting MSME exporters with logistics service providers",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "seed": "npm run seed -w server --",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "smoke": "npm run smoke -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
