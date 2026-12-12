@@ -6,7 +6,7 @@ import { CR_FIELD_LABELS, CR_REQUEST_CATEGORIES } from '@softlink/shared';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { fmtDate, fmtDateTime, todayIso } from '@/lib/format';
-import type { Doc, Milestone, ShipmentDetail } from '@/lib/types';
+import type { BrokerTransportSummary, Doc, Milestone, ShipmentDetail } from '@/lib/types';
 import { Badge, Button, Card, cx, Field, Input, Modal, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
 import { CustomsProgress, DocumentsPanel, modeLabel, RequestsPanel, ShipmentFacts, Timeline, UploadDialog, useInvalidateDetail } from '@/components/shipment';
 
@@ -129,6 +129,7 @@ export function BrokerWorkspace() {
         {tab === 'documents' && <DocumentsPanel viewer="broker" detail={d} />}
         {tab === 'requests' && <RequestsPanel viewer="broker" detail={d} actions={requestButton} />}
         {tab === 'customs' && <CustomsProgress viewer="broker" detail={d} onEdit={setEditing} />}
+        {tab === 'activity' && d.transport && <BrokerTransportCard t={d.transport} />}
         {tab === 'activity' && <Timeline viewer="broker" detail={d} />}
       </main>
 
@@ -392,5 +393,22 @@ function RequestDialog({ detail, onClose }: { detail: ShipmentDetail; onClose: (
         <UploadDialog onClose={() => setUploading(false)} viewer="broker" shipmentId={detail.shipment.id} defaultType={kind === 'customs_query' ? 'customs_query_document' : 'other'} onUploaded={(doc) => setAttachment(doc.id)} />
       )}
     </Modal>
+  );
+}
+
+/** Transport progress the exporter chose to share. Read-only; vehicle and driver details are never included. */
+function BrokerTransportCard({ t }: { t: BrokerTransportSummary }) {
+  const ack: Record<string, string> = { awaiting: 'awaiting acknowledgement', acknowledged: 'acknowledged', disputed: 'disputed', resolved: 'dispute resolved' };
+  return (
+    <Card title="Road transport (shared by the exporter)">
+      <p className="text-sm text-slate-700">{t.transporter} · {t.status} · to {t.deliveryLocation}</p>
+      {t.milestones.length === 0 ? <p className="mt-2 text-sm text-slate-500">No transport updates yet.</p> : (
+        <ul className="mt-2 space-y-1 text-sm">
+          {t.milestones.map((m, i) => <li key={i}>{m.label} · {fmtDateTime(m.occurredAt)}{m.location && ` · ${m.location}`} <span className="text-xs text-slate-500 italic">(transporter reported)</span></li>)}
+        </ul>
+      )}
+      {t.handover && <p className="mt-2 text-sm">Handed over to {t.handover.receiverName}{t.handover.receiverOrg && ` (${t.handover.receiverOrg})`} at {t.handover.location}, {fmtDateTime(t.handover.handedAt)}{t.handover.packages != null && `, ${t.handover.packages} packages`} – {ack[t.handover.ackStatus] ?? t.handover.ackStatus}</p>}
+      <p className="mt-2 text-xs text-slate-500">Reported by the transporter; not GPS-tracked or independently verified.</p>
+    </Card>
   );
 }

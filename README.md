@@ -75,6 +75,27 @@ Stack: Express 5 + Drizzle (PGlite in development, PostgreSQL via `DATABASE_URL`
 - The `shipment_events` table has a database trigger that rejects UPDATE and DELETE.
 - Rate limits apply to login, invitation and code endpoints and to registry lookups. Every state-changing call requires a CSRF header, and security headers are set via helmet.
 
+## Road transporter workspace (magic link, no account)
+
+- **No transporter accounts.** The exporter generates a link from the shipment's *Transportation / Road logistics* section and shares it, by copying it or by the email the platform sends. The transporter opens `/transport-invite#<token>`, confirms a 6-digit code emailed to the invited address, and gets a restricted session cookie (`sl_transport`, HttpOnly, SameSite=Strict) bound to that one assignment. This is the same flow as the Customs Broker's.
+- **The link:** the token is stored only as a SHA-256 hash, and it sits in the URL fragment, so it never reaches server logs; it is removed from the address bar once read.
+  - The link expires after 7 days.
+  - *Regenerate* issues a new link, and older links and their sessions stop working.
+  - *Revoke & withdraw* ends access.
+  - Status shown to the exporter: link generated / emailed / shared manually / opened / accepted / rejected / expired / withdrawn.
+  - Generating a link needs email delivery (SMTP, or the dev outbox in development), because the code must reach the transporter.
+- **What the transporter can do:**
+  - accept or reject the assignment (with a reason), or ask for clarification
+  - propose a pickup, which the exporter confirms or asks to change; history is kept
+  - give vehicle and driver details; a change needs a reason and is kept in the history
+  - record progress updates, which store when the event happened as well as when it was entered, and are corrected only by adding a correction
+  - upload transport documents with versioning
+  - report issues, send messages and record the handover
+- **Handover:** the exporter acknowledges, disputes or resolves it. A disputed handover blocks completion, and a POD upload is not an acknowledgement.
+- **What the transporter sees:** only its own assignment. That means pickup, delivery and cargo description, packages and weight, but no invoice values. Of the exporter's documents, it sees only those the exporter explicitly shares with it.
+- **Customs Broker:** sees a read-only transport summary only when the exporter shares it, and sees a transport document only if the exporter shares that document.
+- **Not built:** GPS tracking, telematics, E-Way Bill or LR generation, and any government verification of vehicles or drivers. The `transporter_profiles` and `transporter_fleet` tables from an earlier iteration are unused.
+
 ## Customs Broker registry: what the data is
 
 - **Source.** Mumbai Customs Zone-I publishes **no machine-readable master list** of brokers; its "List of CB" page holds only a few notices. The registry is therefore built from the **titles of dated public notices** (suspension, continuation, revocation of suspension, validity extension, show-cause, adjudication, and so on).

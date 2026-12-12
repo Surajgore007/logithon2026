@@ -13,8 +13,13 @@ export type Principal =
   | { type: 'exporter'; userId: string; orgId: string; name: string; orgName: string }
   | { type: 'broker'; assignmentId: string; shipmentId: string; sessionId: string; name: string; businessName: string; email: string };
 
-export const actorLabel = (p: Principal) => (p.type === 'exporter' ? `${p.name} (${p.orgName})` : `${p.name}, ${p.businessName}`);
-export const actorRole = (p: Principal) => (p.type === 'exporter' ? 'Exporter' : 'Customs Broker');
+/** A signed-in road transporter user. Kept outside Principal: transporters never use the exporter/broker code paths. */
+/** Transporter: no account – a restricted session from a magic link, bound to one transport assignment. */
+export type TransporterPrincipal = { type: 'transporter'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
+export type Actor = Principal | TransporterPrincipal;
+
+export const actorLabel = (p: Actor) => (p.type === 'broker' ? `${p.name}, ${p.businessName}` : `${p.name} (${p.orgName})`);
+export const actorRole = (p: Actor) => ({ exporter: 'Exporter', broker: 'Customs Broker', transporter: 'Transporter' })[p.type];
 
 export type ShipmentRow = typeof exportShipments.$inferSelect;
 
@@ -49,7 +54,9 @@ export interface EventInput {
   shipmentId: string;
   eventType: string;
   summary: string;
-  source: 'exporter_entered' | 'broker_reported' | 'broker_document' | 'system';
+  source: 'exporter_entered' | 'broker_reported' | 'broker_document' | 'system' | 'transporter_reported' | 'transporter_evidence' | 'receiving_party_ack';
+  /** When the reported event actually happened, if different from when it was recorded. */
+  occurredAt?: Date | null;
   prevValue?: unknown;
   newValue?: unknown;
   documentId?: string | null;
@@ -62,7 +69,7 @@ export interface EventInput {
  * Append a timeline event (same transaction as the change it describes). Broker events also
  * notify the exporter's users in the app and, when email is configured, by email.
  */
-export async function recordEvent(p: Principal | null, e: EventInput) {
+export async function recordEvent(p: Actor | null, e: EventInput) {
   const row = {
     id: newId('sev'),
     shipmentId: e.shipmentId,
@@ -79,14 +86,15 @@ export async function recordEvent(p: Principal | null, e: EventInput) {
     remarks: e.remarks ?? null,
     exporterActionRequired: !!e.exporterActionRequired,
     brokerActionRequired: !!e.brokerActionRequired,
+    occurredAt: e.occurredAt ?? null,
   };
   await db().insert(shipmentEvents).values(row);
-  if (p?.type === 'broker') await notifyExporter(e.shipmentId, e.summary, e.remarks ?? null, !!e.exporterActionRequired);
+  if (p?.type === 'broker' || p?.type === 'transporter') await notifyExporter(e.shipmentId, e.summary, e.remarks ?? null, !!e.exporterActionRequired, p.type === 'broker' ? 'customs_broker' : 'transporter');
   if (p?.type === 'exporter' && e.brokerActionRequired) await notifyBroker(e.shipmentId, e.summary, e.remarks ?? null);
   return row;
 }
 
-async function notifyExporter(shipmentId: string, title: string, body: string | null, actionRequired: boolean) {
+async function notifyExporter(shipmentId: string, title: string, body: string | null, actionRequired: boolean, type = 'customs_broker') {
   const [s] = await db().select({ orgId: exportShipments.orgId, ref: exportShipments.ref }).from(exportShipments).where(eq(exportShipments.id, shipmentId));
   if (!s) return;
   const members = await db().select({ id: users.id, email: users.email }).from(users).where(and(eq(users.orgId, s.orgId), eq(users.status, 'active')));
@@ -94,7 +102,7 @@ async function notifyExporter(shipmentId: string, title: string, body: string | 
     await db().insert(notifications).values({
       id: newId('ntf'),
       userId: u.id,
-      type: 'customs_broker',
+      type,
       severity: actionRequired ? 'warning' : 'info',
       title: `${s.ref}: ${title}`,
       body,

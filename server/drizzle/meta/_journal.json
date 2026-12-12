@@ -15,6 +15,20 @@
       "when": 1797083385161,
       "tag": "0001_control_room",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797095107201,
+      "tag": "0002_transporter",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797096574904,
+      "tag": "0003_transporter_magic_link",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,9 @@ export const requestTone = (s: string): Tone => REQ_TONES[s] ?? 'neutral';
 export const sourceLabel = (s: string, actorType?: string) => {
   if (s === 'broker_reported') return 'Broker reported';
   if (s === 'broker_document') return 'Document uploaded by broker';
+  if (s === 'transporter_reported') return 'Transporter reported';
+  if (s === 'transporter_evidence') return 'Evidence attached by transporter';
+  if (s === 'receiving_party_ack') return 'Receiving party acknowledged';
   if (s === 'system' || actorType === 'system') return 'System';
   return 'Entered by exporter';
 };
@@ -143,7 +146,7 @@ export function UploadDialog({
 }) {
   const toast = useToast();
   const invalidate = useInvalidateDetail(viewer, shipmentId);
-  const types = CR_DOC_TYPES.filter((t) => (viewer === 'exporter' ? t.by !== 'broker' : t.by !== 'exporter'));
+  const types = CR_DOC_TYPES.filter((t) => t.by === 'either' || t.by === viewer);
   const initialType = replaces?.docType ?? defaultType ?? types[0]!.id;
   const [docType, setDocType] = useState<string>(initialType);
   const [share, setShare] = useState<boolean>(replaces ? replaces.sharedWithBroker : !!requestId || CR_SHARE_BY_DEFAULT.includes(initialType));
@@ -264,6 +267,11 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
     onSuccess: () => invalidate(),
     onError: (e) => toast.error(e),
   });
+  const shareT = useMutation({
+    mutationFn: (d: Doc) => api(`/cr/documents/${d.id}/transporter-sharing`, { method: 'PATCH', body: { shared: !d.sharedWithTransporter } }),
+    onSuccess: () => invalidate(),
+    onError: (e) => toast.error(e),
+  });
   return (
     <Card
       id="documents"
@@ -298,7 +306,10 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                       {d.version > 1 && <Badge>v{d.version}</Badge>}
                       <Badge tone={docTone(d.status)}>{(CR_DOC_STATUSES as Record<string, string>)[d.status] ?? d.status}</Badge>
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && (d.sharedWithBroker ? <Badge tone="info">Shared with broker</Badge> : <Badge>Private</Badge>)}
+                      {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithTransporter && <Badge tone="info">Shared with transporter</Badge>}
                       {d.uploaderType === 'broker' && <Badge tone="info">Uploaded by broker</Badge>}
+                      {d.uploaderType === 'transporter' && <Badge tone="info">Uploaded by transporter</Badge>}
+                      {viewer === 'exporter' && d.uploaderType === 'transporter' && d.sharedWithBroker && <Badge tone="info">Shared with broker</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs break-all text-slate-500">
                       {d.typeLabel} · {d.filename} · {fmtBytes(d.sizeBytes)} · {d.uploaderName} · {fmtDateTime(d.createdAt)}
@@ -340,9 +351,14 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                         New version
                       </Button>
                     )}
-                    {viewer === 'exporter' && d.uploaderType === 'exporter' && (
+                    {viewer === 'exporter' && d.uploaderType !== 'broker' && (
                       <Button size="sm" variant="ghost" loading={share.isPending && share.variables?.id === d.id} onClick={() => share.mutate(d)}>
-                        {d.sharedWithBroker ? 'Stop sharing' : 'Share with broker'}
+                        {d.sharedWithBroker ? 'Stop sharing with broker' : 'Share with broker'}
+                      </Button>
+                    )}
+                    {viewer === 'exporter' && d.uploaderType === 'exporter' && (
+                      <Button size="sm" variant="ghost" loading={shareT.isPending && shareT.variables?.id === d.id} onClick={() => shareT.mutate(d)}>
+                        {d.sharedWithTransporter ? 'Stop sharing with transporter' : 'Share with transporter'}
                       </Button>
                     )}
                     {viewer === 'broker' && d.uploaderType === 'exporter' && (

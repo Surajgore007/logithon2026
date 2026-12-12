@@ -12,6 +12,7 @@ import { ControlRoom } from '@/pages/exporter/ControlRoom';
 import { CompanyProfile } from '@/pages/exporter/CompanyProfile';
 import { BrokerInvite } from '@/pages/broker/BrokerInvite';
 import { BrokerWorkspace } from '@/pages/broker/BrokerWorkspace';
+import { TransporterWorkspacePage } from '@/pages/transporter/TransporterPages';
 
 function RequireExporter({ children }: { children: React.ReactNode }) {
   const { me, loading } = useAuth();
@@ -35,6 +36,10 @@ export function App() {
       {/* Customs Broker: invitation entry and the restricted workspace (cookie session, no exporter login). */}
       <Route path="/invite" element={<BrokerInvite />} />
       <Route path="/broker" element={<BrokerWorkspace />} />
+
+      {/* Road transporter: no account – link entry with an emailed code, then a restricted one-assignment workspace. */}
+      <Route path="/transport-invite" element={<BrokerInvite kind="transporter" />} />
+      <Route path="/transport" element={<TransporterWorkspacePage />} />
 
       <Route
         element={

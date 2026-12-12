@@ -18,6 +18,7 @@ import { channelModes } from './platform/channels';
 import { scannerMode } from './platform/scanner';
 import { storage } from './platform/storage';
 import { authRouter } from './modules/auth/routes';
+import { transportAccessRouter, transporterRouter } from './modules/controlroom/transport-routes';
 import { brokerAccessRouter, brokerRouter, exporterRouter, filesRouter, infoRouter } from './modules/controlroom/routes';
 
 export function buildApp() {
@@ -64,7 +65,7 @@ export function buildApp() {
         ai: aiMode(),
         scanner: scannerMode(),
         channels: channelModes(),
-        integrations: { icegate: 'mock', ulip: 'mock', carrierTracking: 'mock' },
+        integrations: { icegate: 'not_integrated', ulip: 'not_integrated', carrierTracking: 'not_integrated' },
         demo: config.demoEnabled,
         emailVerificationRequired: config.requireEmailVerification,
       },
@@ -90,6 +91,8 @@ export function buildApp() {
   app.use('/api/cr', exporterRouter);
   app.use('/api/broker-access', brokerAccessRouter);
   app.use('/api/broker', brokerRouter);
+  app.use('/api/transport-access', transportAccessRouter);
+  app.use('/api/transport', transporterRouter);
   app.use('/api/files', filesRouter);
   app.use('/api/platform', infoRouter);
 

@@ -9,7 +9,9 @@ import { storage } from '../../platform/storage';
 import { findUserWithOrg } from '../auth/repository';
 import { brokerFromCookie } from './broker-access';
 import { docForPrincipal } from './service';
-import type { Principal } from './context';
+import type { Actor, Principal, TransporterPrincipal } from './context';
+import { docForTransporter } from './transport';
+import { transporterFromCookie } from './transport-access';
 
 /**
  * Short-lived signed download links. A link names the document, the principal it was issued to
@@ -19,20 +21,20 @@ import type { Principal } from './context';
 const secret = () => `${config.jwtSecret}:file-links`;
 interface LinkClaims {
   d: string;
-  p: string; // u:<userId> | b:<sessionId>
+  p: string; // u:<userId> | b:<broker sessionId> | t:<transporter sessionId>
   x: number;
   m: 'inline' | 'attachment';
 }
 
-export function signFileLink(p: Principal, documentId: string, mode: 'inline' | 'attachment') {
-  const claims: LinkClaims = { d: documentId, p: p.type === 'exporter' ? `u:${p.userId}` : `b:${p.sessionId}`, x: Date.now() + config.fileLinkSeconds * 1000, m: mode };
+export function signFileLink(p: Actor, documentId: string, mode: 'inline' | 'attachment') {
+  const claims: LinkClaims = { d: documentId, p: p.type === 'exporter' ? `u:${p.userId}` : p.type === 'transporter' ? `t:${p.sessionId}` : `b:${p.sessionId}`, x: Date.now() + config.fileLinkSeconds * 1000, m: mode };
   const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
   return { url: `/api/files/${body}.${hmacSha256(secret(), body)}`, expiresAt: new Date(claims.x) };
 }
 
 const denied = () => new AppError(403, 'link_invalid', 'This download link has expired or is not valid. Open the document again from the shipment page.');
 
-export async function serveSignedFile(token: string, res: Response, brokerCookie: string | undefined) {
+export async function serveSignedFile(token: string, res: Response, brokerCookie: string | undefined, transportCookie?: string) {
   const [body, sig] = token.split('.');
   if (!body || !sig || !safeEqual(sig, hmacSha256(secret(), body))) throw denied();
   let claims: LinkClaims;
@@ -52,8 +54,14 @@ export async function serveSignedFile(token: string, res: Response, brokerCookie
     const b = await brokerFromCookie(brokerCookie);
     if (b && b.sessionId === claims.p.slice(2)) principal = b;
   }
-  if (!principal) throw denied();
-  const d = await docForPrincipal(principal, claims.d).catch(() => null);
+  let transporter: TransporterPrincipal | null = null;
+  if (claims.p.startsWith('t:')) {
+    // the link must be used from the same transporter session that requested it
+    const t = await transporterFromCookie(transportCookie);
+    if (t && t.sessionId === claims.p.slice(2)) transporter = t;
+  }
+  if (!principal && !transporter) throw denied();
+  const d = transporter ? await docForTransporter(transporter, claims.d).catch(() => null) : await docForPrincipal(principal!, claims.d).catch(() => null);
   if (!d) throw denied();
   const [current] = await db().select({ key: crDocuments.storageKey }).from(crDocuments).where(eq(crDocuments.id, d.id));
   const buf = await storage().get(current!.key);

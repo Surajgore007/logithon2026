@@ -63,7 +63,7 @@ export function Login() {
             Forgot your password?
           </Link>
         </p>
-        <p className="text-center text-xs text-slate-500">Customs Broker? Open the invitation link from the exporter&apos;s email – you do not need an account.</p>
+        <p className="text-center text-xs text-slate-500">Customs Broker or transporter? Open the link the exporter sent you – you do not need an account.</p>
       </form>
     </Shell>
   );
@@ -110,7 +110,7 @@ export function Register() {
         <label className="flex items-start gap-2 text-sm text-slate-700">
           <input type="checkbox" name="consent" required className="mt-1" />
           <span>
-            I have read the <Link to="/privacy" target="_blank" className="underline">privacy notice</Link> and agree that the shipment details and documents I enter are stored to coordinate with the Customs Broker I invite.
+            I have read the <Link to="/privacy" target="_blank" className="underline">privacy notice</Link> and agree that the shipment details and documents I enter are stored to coordinate with the partners I work with on each shipment.
           </span>
         </label>
         <Button type="submit" loading={busy} className="w-full">

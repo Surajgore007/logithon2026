@@ -56,10 +56,13 @@ export const config = {
 
   smtpUrl: env('SMTP_URL'),
   mailFrom: env('MAIL_FROM', 'Softlink <no-reply@softlink.local>'),
+  mailOverrideTo: env('MAIL_OVERRIDE_TO'),
   whatsapp: { token: env('WHATSAPP_TOKEN'), phoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID') },
   sms: { url: env('SMS_API_URL'), key: env('SMS_API_KEY'), sender: env('SMS_SENDER', 'SFTLNK') },
   anthropicApiKey: env('ANTHROPIC_API_KEY'),
   aiModel: env('AI_MODEL', 'claude-opus-5-5'),
+  groqApiKey: env('GROQ_API_KEY'),
+  groqModel: env('GROQ_MODEL', 'openai/gpt-oss-120b'),
 
   schedulerIntervalMs: Number(env('SCHEDULER_INTERVAL_SECONDS', '60')) * 1000,
   queuePollMs: Number(env('QUEUE_POLL_MS', '1000')),

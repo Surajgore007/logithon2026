@@ -5,47 +5,54 @@ import { api, ApiError, errorMessage } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { Button, Field, Input, Notice, Spinner } from '@/components/ui';
 
-const KEY = 'broker-invite-token';
+/** The same link → emailed code → restricted session flow serves Customs Brokers and road transporters. */
+const KINDS = {
+  broker: { key: 'broker-invite-token', path: '/invite', api: '/broker-access', home: '/broker', title: 'Customs Broker workspace' },
+  transporter: { key: 'transport-invite-token', path: '/transport-invite', api: '/transport-access', home: '/transport', title: 'Transporter workspace' },
+} as const;
+type Kind = keyof typeof KINDS;
 
 /**
  * Invitation entry. The token arrives in the URL fragment (#…), which is never sent to a server.
  * We move it to sessionStorage and clean the address bar immediately, so it does not stay in
  * browser history. Shipment information is only shown after the one-time email code is verified.
  */
-function takeToken(): string | null {
+function takeToken(kind: Kind): string | null {
+  const { key, path } = KINDS[kind];
   const fromHash = window.location.hash.replace(/^#/, '').trim();
   if (fromHash) {
-    sessionStorage.setItem(KEY, fromHash);
-    window.history.replaceState(null, '', '/invite');
+    sessionStorage.setItem(key, fromHash);
+    window.history.replaceState(null, '', path);
     return fromHash;
   }
-  return sessionStorage.getItem(KEY);
+  return sessionStorage.getItem(key);
 }
 
-export function BrokerInvite() {
-  const [token] = useState(takeToken);
+export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
+  const K = KINDS[kind];
+  const [token] = useState(() => takeToken(kind));
   const nav = useNavigate();
   const [code, setCode] = useState('');
   const [sent, setSent] = useState<{ sentTo: string; note: string | null } | null>(null);
   useEffect(() => {
-    if (window.location.hash) window.history.replaceState(null, '', '/invite');
-  }, []);
+    if (window.location.hash) window.history.replaceState(null, '', K.path);
+  }, [K.path]);
   const open = useQuery({
-    queryKey: ['invite-open'],
-    queryFn: () => api<{ sentTo: string; expiresAt: string; emailMode: string }>('/broker-access/open', { body: { token }, anonymous: true }),
+    queryKey: ['invite-open', kind],
+    queryFn: () => api<{ sentTo: string; expiresAt: string; emailMode: string }>(`${K.api}/open`, { body: { token }, anonymous: true }),
     enabled: !!token,
     retry: false,
     staleTime: Infinity,
   });
   const send = useMutation({
-    mutationFn: () => api<{ sentTo: string; note: string | null }>('/broker-access/send-code', { body: { token }, anonymous: true }),
+    mutationFn: () => api<{ sentTo: string; note: string | null }>(`${K.api}/send-code`, { body: { token }, anonymous: true }),
     onSuccess: (r) => setSent(r),
   });
   const verify = useMutation({
-    mutationFn: () => api('/broker-access/verify', { body: { token, code: code.trim() }, anonymous: true }),
+    mutationFn: () => api(`${K.api}/verify`, { body: { token, code: code.trim() }, anonymous: true }),
     onSuccess: () => {
-      sessionStorage.removeItem(KEY);
-      nav('/broker', { replace: true });
+      sessionStorage.removeItem(K.key);
+      nav(K.home, { replace: true });
     },
   });
 
@@ -53,7 +60,7 @@ export function BrokerInvite() {
     <div className="flex min-h-full flex-col items-center bg-slate-50 px-4 py-10">
       <div className="mb-6 flex items-center gap-2 font-semibold text-slate-900">
         <span className="grid size-8 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
-        Customs Broker workspace
+        {K.title}
       </div>
       <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-5">
         {!token && (
@@ -70,7 +77,7 @@ export function BrokerInvite() {
         {open.data && (
           <div className="space-y-4">
             <div>
-              <h1 className="text-lg font-semibold text-slate-900">You have been invited to a shipment</h1>
+              <h1 className="text-lg font-semibold text-slate-900">{kind === 'broker' ? 'You have been invited to a shipment' : 'You have a transport request'}</h1>
               <p className="mt-1 text-sm text-slate-600">
                 To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>. The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
               </p>
@@ -115,7 +122,9 @@ export function BrokerInvite() {
               </form>
             )}
             <p className="text-xs text-slate-500">
-              This workspace gives access to one shipment only. It does not replace the client authorisation you are required to obtain under the Customs Brokers Licensing Regulations.
+              {kind === 'broker'
+                ? 'This workspace gives access to one shipment only. It does not replace the client authorisation you are required to obtain under the Customs Brokers Licensing Regulations.'
+                : 'No account or password is needed. This link gives access to one transport assignment only.'}
             </p>
           </div>
         )}

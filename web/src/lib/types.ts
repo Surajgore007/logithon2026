@@ -57,7 +57,8 @@ export interface Doc {
   mime: string;
   sizeBytes: number;
   sha256: string;
-  uploaderType: 'exporter' | 'broker';
+  uploaderType: 'exporter' | 'broker' | 'transporter';
+  sharedWithTransporter?: boolean;
   uploaderName: string;
   sharedWithBroker: boolean;
   status: string;
@@ -194,9 +195,18 @@ export interface ActionItem {
   text: string;
 }
 
+export interface BrokerTransportSummary {
+  transporter: string;
+  status: string;
+  deliveryLocation: string;
+  milestones: { label: string; occurredAt: string; location: string | null; source: string }[];
+  handover: { receiverName: string; receiverOrg: string | null; location: string; handedAt: string; packages: number | null; ackStatus: string } | null;
+}
+
 export interface ShipmentDetail {
   shipment: Shipment;
   exporterName: string;
+  transport?: BrokerTransportSummary | null;
   missing: { requiredToCreate: string[]; beforeFiling: string[] };
   documents: Doc[];
   milestones: Milestone[];

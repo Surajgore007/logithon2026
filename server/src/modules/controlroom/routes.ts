@@ -21,6 +21,8 @@ import type { Principal } from './context';
 import { serveSignedFile, signFileLink } from './files';
 import { lookupLicence, registryStatus } from './registry';
 import * as svc from './service';
+import { mountExporterTransport } from './transport-routes';
+import { TRANSPORT_COOKIE } from './transport-access';
 
 const limiter = (max: number, minutes = 15) =>
   rateLimit({
@@ -82,6 +84,8 @@ exporterRouter.get('/documents/:id/link', async (req, res) => {
   const d = await svc.docForPrincipal(P(req), param(req, 'id'));
   res.json(signFileLink(P(req), d.id, req.query.mode === 'inline' ? 'inline' : 'attachment'));
 });
+
+mountExporterTransport(exporterRouter);
 
 exporterRouter.get('/registry/status', async (_req, res) => res.json(await registryStatus()));
 exporterRouter.get('/registry/lookup', limiter(120), async (req, res) => {
@@ -171,7 +175,7 @@ brokerRouter.post('/changes/:id/acknowledge', async (req, res) => res.json(await
 
 // ═════════════════════════════ signed file links: /api/files ═════════════════════════════
 export const filesRouter = Router();
-filesRouter.get('/:token', limiter(300), async (req, res) => serveSignedFile(param(req, 'token'), res, req.cookies?.[BROKER_COOKIE]));
+filesRouter.get('/:token', limiter(300), async (req, res) => serveSignedFile(param(req, 'token'), res, req.cookies?.[BROKER_COOKIE], req.cookies?.[TRANSPORT_COOKIE]));
 
 // ═════════════════════════════ platform info + development outbox ═════════════════════════════
 export const infoRouter = Router();

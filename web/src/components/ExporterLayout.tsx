@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '@/context/auth';
 import { api } from '@/lib/api';
-import { LIVE_MS, usePlatformStatus } from '@/lib/hooks';
+import { LIVE_MS } from '@/lib/hooks';
 import { timeAgo } from '@/lib/format';
 import { cx } from './ui';
 
@@ -18,7 +18,7 @@ interface Notification {
   createdAt: string;
 }
 
-const nav = [
+const exporterNav = [
   { to: '/', label: 'Overview', end: true },
   { to: '/shipments', label: 'Shipments' },
   { to: '/company', label: 'Company profile' },
@@ -26,8 +26,8 @@ const nav = [
 
 export function ExporterLayout() {
   const { me, logout } = useAuth();
+  const nav = exporterNav;
   const [menu, setMenu] = useState(false);
-  const status = usePlatformStatus().data;
   return (
     <div className="min-h-full">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
@@ -44,7 +44,7 @@ export function ExporterLayout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <Notifications />
+            <Notifications base="/cr" />
             <div className="hidden text-right text-xs leading-tight sm:block">
               <div className="font-medium text-slate-800">{me?.name}</div>
               <div className="text-slate-500">{me?.org.name}</div>
@@ -70,44 +70,22 @@ export function ExporterLayout() {
           </nav>
         )}
       </header>
-      {status && status.environment !== 'production' && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900">
-          Development server: emails are {status.email === 'smtp' ? 'sent by SMTP' : <>not sent but kept in the <a className="underline" href="/dev-outbox" target="_blank" rel="noreferrer">development outbox</a></>}; uploaded files are {status.malwareScanning === 'clamav' ? 'malware-scanned with ClamAV' : 'not malware-scanned'}.
-        </div>
-      )}
-      {me && !me.emailVerified && <VerifyBanner />}
       <main className="mx-auto max-w-6xl px-4 py-6">
         <Outlet />
       </main>
       <footer className="mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">
-        This platform records coordination between you and your Customs Broker. It does not file Shipping Bills, connect to ICEGATE or issue customs decisions. <Link to="/privacy" className="underline">Privacy notice</Link>
+        This platform records coordination between you, your Customs Broker and your transporter. It does not file Shipping Bills, connect to ICEGATE or issue customs decisions. <Link to="/privacy" className="underline">Privacy notice</Link>
       </footer>
     </div>
   );
 }
 
-function VerifyBanner() {
-  const [sent, setSent] = useState(false);
-  const m = useMutation({ mutationFn: () => api('/auth/resend-verification', { method: 'POST' }), onSuccess: () => setSent(true) });
-  return (
-    <div className="border-b border-blue-200 bg-blue-50 px-4 py-2 text-center text-sm text-blue-900">
-      Please confirm your email address using the link we sent you.{' '}
-      {sent ? 'A new link has been sent.' : (
-        <button type="button" className="underline" onClick={() => m.mutate()} disabled={m.isPending}>
-          Send the link again
-        </button>
-      )}
-      {m.isError && <span className="ml-2 text-red-700">{(m.error as Error).message}</span>}
-    </div>
-  );
-}
-
-function Notifications() {
+function Notifications({ base }: { base: string }) {
   const [open, setOpen] = useState(false);
   const qc = useQueryClient();
   const nav = useNavigate();
-  const q = useQuery({ queryKey: ['notifications'], queryFn: () => api<Notification[]>('/cr/notifications'), refetchInterval: LIVE_MS });
-  const read = useMutation({ mutationFn: () => api('/cr/notifications/read', { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) });
+  const q = useQuery({ queryKey: ['notifications'], queryFn: () => api<Notification[]>(`${base}/notifications`), refetchInterval: LIVE_MS });
+  const read = useMutation({ mutationFn: () => api(`${base}/notifications/read`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) });
   const unread = (q.data ?? []).filter((n) => !n.readAt).length;
   return (
     <div className="relative">
@@ -127,7 +105,7 @@ function Notifications() {
           </div>
           <ul className="max-h-96 overflow-y-auto">
             {q.isLoading && <li className="px-3 py-4 text-sm text-slate-500">Loading…</li>}
-            {q.data?.length === 0 && <li className="px-3 py-4 text-sm text-slate-500">No notifications yet. Updates from your Customs Broker will appear here.</li>}
+            {q.data?.length === 0 && <li className="px-3 py-4 text-sm text-slate-500">No notifications yet. Updates from your shipment partners will appear here.</li>}
             {q.data?.map((n) => (
               <li key={n.id}>
                 <button

@@ -34,6 +34,14 @@ export const CR_DOC_TYPES = [
   { id: 'leo_copy', label: 'Let Export Order (LEO) copy', by: 'broker' },
   { id: 'transport_document', label: 'Transport document (B/L, AWB, LR)', by: 'either' },
   { id: 'other', label: 'Other supporting document', by: 'either' },
+  { id: 'lorry_receipt', label: 'Lorry Receipt (LR) / Goods Receipt', by: 'transporter' },
+  { id: 'eway_bill', label: 'E-Way Bill', by: 'transporter' },
+  { id: 'pickup_receipt', label: 'Pickup receipt', by: 'transporter' },
+  { id: 'delivery_challan', label: 'Delivery challan', by: 'transporter' },
+  { id: 'proof_of_delivery', label: 'Proof of Delivery (POD)', by: 'transporter' },
+  { id: 'weighment_slip', label: 'Weighment slip', by: 'transporter' },
+  { id: 'vehicle_document', label: 'Vehicle-related document', by: 'transporter' },
+  { id: 'transport_other', label: 'Other transport document', by: 'transporter' },
 ] as const;
 export const CR_DOC_TYPE_IDS = CR_DOC_TYPES.map((d) => d.id) as unknown as readonly [string, ...string[]];
 export const crDocLabel = (id: string) => CR_DOC_TYPES.find((d) => d.id === id)?.label ?? id;
@@ -113,6 +121,9 @@ export const EVENT_SOURCES = {
   exporter_entered: 'Entered by exporter',
   broker_reported: 'Broker reported',
   broker_document: 'Document uploaded by broker',
+  transporter_reported: 'Transporter reported',
+  transporter_evidence: 'Evidence attached by transporter',
+  receiving_party_ack: 'Receiving party acknowledged',
   system: 'System',
 } as const;
 

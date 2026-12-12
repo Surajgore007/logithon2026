@@ -10,7 +10,7 @@ export interface Me {
   role: string;
   emailVerified: boolean;
   isDemo?: boolean;
-  org: { id: string; name: string; kind: string; city: string | null; state: string | null };
+  org: { id: string; name: string; kind: string; categories?: string[] | null; city: string | null; state: string | null };
 }
 
 interface AuthState {
@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!res.accessToken || !res.user) throw new Error(res.mfaRequired ? 'This account uses two-step sign-in, which this portal does not support.' : 'Unexpected sign-in response.');
     if (res.user.org.kind !== 'exporter') {
       tokenStore.set(null);
-      throw new Error('This portal is for exporters. Customs Brokers open their workspace from the invitation link the exporter sent them.');
+      throw new Error('This portal is for exporters. Customs Brokers and transporters open their workspace from the link the exporter sent them.');
     }
     tokenStore.set(res.accessToken);
     setMe(res.user);

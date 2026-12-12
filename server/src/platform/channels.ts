@@ -37,7 +37,10 @@ async function deliver(channel: Channel, m: OutMessage): Promise<{ status: strin
   if (mode === 'dev_outbox') return { status: 'dev_outbox', provider: 'dev_outbox' };
   try {
     if (channel === 'email') {
-      await (await smtp()).sendMail({ from: config.mailFrom, to: m.to, subject: m.subject, text: m.body });
+      const to = config.mailOverrideTo || m.to;
+      const subject = config.mailOverrideTo && m.to !== config.mailOverrideTo ? `[To: ${m.to}] ${m.subject ?? ''}` : m.subject;
+      const text = config.mailOverrideTo && m.to !== config.mailOverrideTo ? `[Redirected from ${m.to}]\n\n${m.body}` : m.body;
+      await (await smtp()).sendMail({ from: config.mailFrom, to, subject, text });
     } else if (channel === 'whatsapp') {
       const r = await fetch(`https://graph.facebook.com/v21.0/${config.whatsapp.phoneNumberId}/messages`, {
         method: 'POST',

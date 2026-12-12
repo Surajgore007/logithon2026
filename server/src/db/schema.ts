@@ -847,6 +847,8 @@ export const crDocuments = pgTable('cr_documents', {
   uploaderId: text('uploader_id').notNull(), // user id or broker assignment id
   uploaderName: text('uploader_name').notNull(),
   sharedWithBroker: boolean('shared_with_broker').notNull().default(false),
+  sharedWithTransporter: boolean('shared_with_transporter').notNull().default(false),
+  transportAssignmentId: text('transport_assignment_id'),
   status: text('status').notNull().default('uploaded'), // uploaded | awaiting_review | reviewed | correction_requested | accepted | superseded
   statusNote: text('status_note'),
   statusBy: text('status_by'),
@@ -963,6 +965,7 @@ export const shipmentEvents = pgTable('shipment_events', {
   id: text('id').primaryKey(),
   shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
   at: created(),
+  occurredAt: ts('occurred_at'),
   actorType: text('actor_type').notNull(), // exporter | broker | system
   actorId: text('actor_id'),
   actorName: text('actor_name').notNull(),
@@ -1022,3 +1025,205 @@ export const registryEvents = pgTable('registry_events', {
   extractionNote: text('extraction_note'),
   createdAt: created(),
 }, (t) => [index('regev_lic_idx').on(t.licenceNorm), uniqueIndex('regev_notice_uq').on(t.commissionerate, t.subject, t.eventDate)]);
+
+// ══════════════════════ Road transporter (Milestone 3) ══════════════════════
+/** Extra business details for a transporter organisation (organizations.kind = provider, category transporter). All self-declared. */
+export const transporterProfiles = pgTable('transporter_profiles', {
+  orgId: text('org_id').primaryKey().references(() => organizations.id),
+  tradingName: text('trading_name'),
+  businessType: text('business_type'),
+  pincode: text('pincode'),
+  registrationDetails: text('registration_details'),
+  operatingRegions: text('operating_regions'),
+  services: text('services'),
+  vehicleCategories: text('vehicle_categories'),
+  cargoCategories: text('cargo_categories'),
+  operatingHours: text('operating_hours'),
+  emergencyContact: text('emergency_contact'),
+  updatedAt: updated(),
+});
+
+export const transporterFleet = pgTable('transporter_fleet', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  category: text('category').notNull(),
+  bodyType: text('body_type'),
+  capacity: text('capacity'),
+  regNo: text('reg_no'),
+  ownership: text('ownership').notNull(), // owned | third_party
+  availability: text('availability').notNull().default('available'),
+  region: text('region'),
+  temperatureControlled: boolean('temperature_controlled').notNull().default(false),
+  specialHandling: text('special_handling'),
+  createdAt: created(),
+}, (t) => [index('tfleet_org_idx').on(t.orgId)]);
+
+export const transportAssignments = pgTable('transport_assignments', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  exporterOrgId: text('exporter_org_id').notNull().references(() => organizations.id),
+  transporterOrgId: text('transporter_org_id').references(() => organizations.id), // set when a transporter account redeems the invitation
+  status: text('status').notNull().default('invited'),
+  businessName: text('business_name').notNull(),
+  contactName: text('contact_name').notNull(),
+  email: text('email').notNull(),
+  mobile: text('mobile'),
+  pickupAddress: text('pickup_address').notNull(),
+  deliveryLocation: text('delivery_location').notNull(),
+  pickupDate: text('pickup_date'),
+  pickupWindow: text('pickup_window'),
+  expectedDeliveryDate: text('expected_delivery_date'),
+  handlingInstructions: text('handling_instructions'),
+  vehicleRequirements: text('vehicle_requirements'),
+  specialInstructions: text('special_instructions'),
+  responseDeadline: text('response_deadline'),
+  shareWithBroker: boolean('share_with_broker').notNull().default(false),
+  responseNote: text('response_note'),
+  respondedByName: text('responded_by_name'),
+  respondedAt: ts('responded_at'),
+  closedReason: text('closed_reason'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+  version: integer('version').notNull().default(1),
+}, (t) => [
+  index('tasg_shp_idx').on(t.shipmentId),
+  index('tasg_torg_idx').on(t.transporterOrgId, t.status),
+  uniqueIndex('tasg_one_active_uq').on(t.shipmentId).where(sql`status in ('invited','awaiting_response','accepted')`),
+]);
+
+export const transportInvitations = pgTable('transport_invitations', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  tokenHash: text('token_hash').notNull(),
+  email: text('email').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  delivery: text('delivery').notNull().default('pending'),
+  redeemedAt: ts('redeemed_at'),
+  redeemedBy: text('redeemed_by'),
+  revokedAt: ts('revoked_at'),
+  createdAt: created(),
+  firstOpenedAt: ts('first_opened_at'),
+  otpHash: text('otp_hash'),
+  otpExpiresAt: ts('otp_expires_at'),
+  otpAttempts: integer('otp_attempts').notNull().default(0),
+  otpSentAt: ts('otp_sent_at'),
+}, (t) => [uniqueIndex('tinv_hash_uq').on(t.tokenHash), index('tinv_asg_idx').on(t.assignmentId)]);
+
+/** Restricted transporter session (cookie), created after the emailed code is verified; bound to one assignment. */
+export const transportSessions = pgTable('transport_sessions', {
+  id: text('id').primaryKey(),
+  invitationId: text('invitation_id').notNull().references(() => transportInvitations.id),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastSeenAt: ts('last_seen_at'),
+  ip: text('ip'),
+  userAgent: text('user_agent'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('tsess_token_uq').on(t.tokenHash)]);
+
+export const transportSchedules = pgTable('transport_schedules', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  pickupDate: text('pickup_date').notNull(),
+  timeWindow: text('time_window').notNull(),
+  address: text('address').notNull(),
+  contactName: text('contact_name'),
+  contactPhone: text('contact_phone'),
+  instructions: text('instructions'),
+  loadingDuration: text('loading_duration'),
+  status: text('status').notNull().default('proposed'), // proposed | confirmed | change_requested | superseded
+  proposedByName: text('proposed_by_name').notNull(),
+  responseNote: text('response_note'),
+  respondedByName: text('responded_by_name'),
+  respondedAt: ts('responded_at'),
+  createdAt: created(),
+}, (t) => [index('tsch_asg_idx').on(t.assignmentId)]);
+
+export const transportVehicles = pgTable('transport_vehicles', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  regNo: text('reg_no').notNull(),
+  vehicleType: text('vehicle_type'),
+  category: text('category').notNull(),
+  capacity: text('capacity'),
+  ownership: text('ownership').notNull(),
+  driverName: text('driver_name').notNull(),
+  driverPhone: text('driver_phone').notNull(),
+  driverLicence: text('driver_licence'),
+  plannedDate: text('planned_date'),
+  plannedRoute: text('planned_route'),
+  changeReason: text('change_reason'),
+  replacedAt: ts('replaced_at'),
+  createdByName: text('created_by_name').notNull(),
+  createdAt: created(),
+}, (t) => [index('tveh_asg_idx').on(t.assignmentId)]);
+
+/** Reported milestones. Rows are never edited: a correction is a new row pointing at the one it corrects. */
+export const transportMilestones = pgTable('transport_milestones', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  type: text('type').notNull(),
+  occurredAt: ts('occurred_at').notNull(),
+  recordedAt: created(),
+  location: text('location'),
+  remarks: text('remarks'),
+  packages: integer('packages'),
+  condition: text('condition'),
+  documentId: text('document_id'),
+  source: text('source').notNull(), // transporter_reported | transporter_evidence
+  correctsId: text('corrects_id'),
+  correctionReason: text('correction_reason'),
+  recordedByName: text('recorded_by_name').notNull(),
+}, (t) => [index('tms_asg_idx').on(t.assignmentId)]);
+
+export const transportHandovers = pgTable('transport_handovers', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  receiverName: text('receiver_name').notNull(),
+  receiverOrg: text('receiver_org'),
+  location: text('location').notNull(),
+  handedAt: ts('handed_at').notNull(),
+  packages: integer('packages'),
+  condition: text('condition'),
+  remarks: text('remarks'),
+  documentId: text('document_id'),
+  recordedByName: text('recorded_by_name').notNull(),
+  ackStatus: text('ack_status').notNull().default('awaiting'), // awaiting | acknowledged | disputed | resolved
+  ackByName: text('ack_by_name'),
+  ackAt: ts('ack_at'),
+  ackNote: text('ack_note'),
+  createdAt: created(),
+}, (t) => [index('thand_asg_idx').on(t.assignmentId)]);
+
+export const transportIssues = pgTable('transport_issues', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  category: text('category').notNull(),
+  description: text('description').notNull(),
+  severity: text('severity').notNull().default('medium'),
+  impact: text('impact'),
+  proposedResolution: text('proposed_resolution'),
+  documentId: text('document_id'),
+  status: text('status').notNull().default('open'),
+  reportedByType: text('reported_by_type').notNull(), // exporter | transporter
+  reportedByName: text('reported_by_name').notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [index('tiss_asg_idx').on(t.assignmentId)]);
+
+export const transportMessages = pgTable('transport_messages', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => transportAssignments.id),
+  issueId: text('issue_id'),
+  kind: text('kind').notNull().default('message'), // message | clarification | status
+  authorType: text('author_type').notNull(),
+  authorName: text('author_name').notNull(),
+  body: text('body').notNull(),
+  createdAt: created(),
+}, (t) => [index('tmsg_asg_idx').on(t.assignmentId)]);

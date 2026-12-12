@@ -1,7 +1,9 @@
+import { transportForBroker } from './transport';
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   BROKER_PERMISSIONS, CUSTOMS_MILESTONES, CR_FIELD_LABELS, CR_REQUEST_CATEGORIES, crDocLabel, crMissing, milestoneDef, milestoneStateLabel,
   normaliseLicence, type CrShipmentFields,
+  TRANSPORT_DOC_TYPE_IDS,
 } from '@softlink/shared';
 import { config } from '../../config';
 import { db, tx } from '../../db/client';
@@ -123,6 +125,7 @@ export async function uploadDocument(p: Principal, shipmentId: string, file: { b
   const mime = await verifyFileType(file.buffer, filename);
   const scan = await scanBuffer(file.buffer);
   if (scan === 'infected') throw badRequest('This file was flagged by the malware scanner and was not stored');
+  if ((TRANSPORT_DOC_TYPE_IDS as readonly string[]).includes(meta.docType)) throw badRequest('Transport documents are uploaded by the transporter in their workspace');
   return tx(async () => {
     const s = await shipmentFor(p, shipmentId, { lock: true });
     if (s.status === 'cancelled') throw conflict('This draft was discarded');
@@ -170,12 +173,12 @@ export async function uploadDocument(p: Principal, shipmentId: string, file: { b
 export async function setDocumentSharing(p: Principal, documentId: string, shared: boolean) {
   return tx(async () => {
     const d = await docForPrincipal(p, documentId);
-    if (d.uploaderType !== 'exporter') throw conflict('Documents uploaded by the broker are always visible to both sides');
+    if (d.uploaderType === 'broker') throw conflict('Documents uploaded by the broker are always visible to both sides');
     if (d.sharedWithBroker === shared) return d;
-    const [u] = await db().update(crDocuments).set({ sharedWithBroker: shared, status: shared && d.status === 'uploaded' ? 'awaiting_review' : d.status }).where(eq(crDocuments.id, d.id)).returning();
+    const [u] = await db().update(crDocuments).set({ sharedWithBroker: shared, status: shared && d.status === 'uploaded' && d.uploaderType === 'exporter' ? 'awaiting_review' : d.status }).where(eq(crDocuments.id, d.id)).returning();
     const [s] = await db().select().from(exportShipments).where(eq(exportShipments.id, d.shipmentId));
     if (s!.status !== 'draft')
-      await recordEvent(p, { shipmentId: d.shipmentId, eventType: shared ? 'document.shared' : 'document.unshared', summary: `${d.title} ${shared ? 'shared with' : 'no longer shared with'} the Customs Broker`, source: 'exporter_entered', documentId: d.id, brokerActionRequired: shared });
+      await recordEvent(p, { shipmentId: d.shipmentId, eventType: shared ? 'document.shared' : 'document.unshared', summary: `${d.title} ${shared ? 'shared with' : 'no longer shared with'} the Customs Broker`, source: 'exporter_entered', documentId: d.id, brokerActionRequired: shared && d.uploaderType === 'exporter' });
     return u!;
   });
 }
@@ -493,7 +496,7 @@ export async function acknowledgeRevision(p: Principal, revisionId: string) {
 
 const docView = (d: typeof crDocuments.$inferSelect) => ({
   id: d.id, groupId: d.groupId, version: d.version, docType: d.docType, typeLabel: crDocLabel(d.docType), title: d.title, filename: d.filename, mime: d.mime, sizeBytes: d.sizeBytes,
-  sha256: d.sha256, uploaderType: d.uploaderType, uploaderName: d.uploaderName, sharedWithBroker: d.sharedWithBroker, status: d.status, statusNote: d.statusNote, statusBy: d.statusBy,
+  sha256: d.sha256, uploaderType: d.uploaderType, uploaderName: d.uploaderName, sharedWithBroker: d.sharedWithBroker, sharedWithTransporter: d.sharedWithTransporter, status: d.status, statusNote: d.statusNote, statusBy: d.statusBy,
   statusAt: d.statusAt, supersededById: d.supersededById, scanStatus: d.scanStatus, createdAt: d.createdAt,
 });
 
@@ -529,8 +532,13 @@ export async function shipmentDetail(p: Principal, shipmentId: string) {
   const visibleDocIds = new Set(visibleDocs.map((d) => d.id));
   const msgs = requests.length ? await db().select().from(customsRequestMessages).where(inArray(customsRequestMessages.requestId, requests.map((r) => r.id))).orderBy(customsRequestMessages.createdAt) : [];
   const [org] = await db().select({ name: organizations.name }).from(organizations).where(eq(organizations.id, s.orgId));
-  const hiddenForBroker = new Set(['broker.assigned', 'broker.revoked', 'invitation.sent', 'invitation.reissued', 'document.unshared']);
-  const evs = forBroker ? events.filter((e) => !hiddenForBroker.has(e.eventType) && (!e.documentId || visibleDocIds.has(e.documentId))) : events;
+  const hiddenForBroker = new Set(['broker.assigned', 'broker.revoked', 'invitation.sent', 'invitation.reissued', 'document.unshared', 'document.transporter_sharing']);
+  // Transport progress reaches the broker only when the exporter has shared it, and never vehicle/driver or scheduling details.
+  const transport = forBroker ? await transportForBroker(s.id) : undefined;
+  const brokerTransportEvents = new Set(['transport.picked_up', 'transport.in_transit', 'transport.arrived_destination', 'transport.presented_for_handover', 'transport.handover_recorded', 'transport.handover_acknowledged', 'transport.handover_disputed', 'transport.handover_resolved', 'transport.completed', 'transport.document', 'transport.document_version']);
+  const evs = forBroker
+    ? events.filter((e) => !hiddenForBroker.has(e.eventType) && (!e.documentId || visibleDocIds.has(e.documentId)) && (!e.eventType.startsWith('transport.') || (transport && brokerTransportEvents.has(e.eventType) && (!e.eventType.startsWith('transport.document') || (e.documentId && visibleDocIds.has(e.documentId))))))
+    : events;
   const currentDocs = visibleDocs.filter((d) => d.status !== 'superseded');
   const ms = CUSTOMS_MILESTONES.map((def) => {
     const m = milestones.find((x) => x.type === def.id);
@@ -544,6 +552,7 @@ export async function shipmentDetail(p: Principal, shipmentId: string) {
   return {
     shipment: s,
     exporterName: org?.name ?? '',
+    transport,
     missing: crMissing(s as unknown as Record<string, unknown>),
     documents: visibleDocs.map(docView),
     milestones: ms,
