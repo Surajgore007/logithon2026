@@ -1,400 +1,1024 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import type { PartyPermissions } from '@softlink/shared';
+
 /**
- * Database schema. All timestamps are ISO-8601 strings (UTC), JSON columns are TEXT.
- * Statements are idempotent so the schema can be applied on every boot.
- * For breaking changes add numbered entries to MIGRATIONS below rather than editing tables in place.
+ * Softlink data model (PostgreSQL). Conventions:
+ *  - text primary keys with a readable prefix (org_, usr_, shp_ ...), generated in app code
+ *  - timestamptz everywhere (UTC); money as bigint minor units + currency
+ *  - `version` on aggregates that several companies edit (optimistic concurrency)
+ *  - `is_demo` marks demo rows so production can refuse demo logins
  */
-export const SCHEMA = /* sql */ `
-CREATE TABLE IF NOT EXISTS organizations (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('exporter','provider','admin')),
-  name TEXT NOT NULL,
-  legal_name TEXT,
-  gstin TEXT,
-  iec TEXT,
-  email TEXT,
-  phone TEXT,
-  website TEXT,
-  address TEXT,
-  city TEXT,
-  state TEXT,
-  country TEXT NOT NULL DEFAULT 'India',
-  description TEXT,
-  verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified','pending','verified','rejected')),
-  verified_at TEXT,
-  created_at TEXT NOT NULL
-);
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+const created = () => ts('created_at').notNull().defaultNow();
+const updated = () => ts('updated_at').notNull().defaultNow();
+const money = (name: string) => bigint(name, { mode: 'number' });
+const textArr = (name: string) => text(name).array().notNull().default(sql`'{}'::text[]`);
 
-CREATE TABLE IF NOT EXISTS provider_profiles (
-  org_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
-  categories TEXT NOT NULL DEFAULT '[]',
-  modes TEXT NOT NULL DEFAULT '[]',
-  trade_lanes TEXT NOT NULL DEFAULT '[]',
-  cargo_types TEXT NOT NULL DEFAULT '[]',
-  ports TEXT NOT NULL DEFAULT '[]',
-  service_states TEXT NOT NULL DEFAULT '[]',
-  certifications TEXT NOT NULL DEFAULT '[]',
-  years_in_business INTEGER,
-  fleet_size INTEGER,
-  warehouse_sqft INTEGER,
-  price_index REAL NOT NULL DEFAULT 1.0,
-  rating REAL NOT NULL DEFAULT 0,
-  rating_count INTEGER NOT NULL DEFAULT 0,
-  on_time_rate REAL NOT NULL DEFAULT 0.9,
-  avg_response_hours REAL NOT NULL DEFAULT 12,
-  completed_jobs INTEGER NOT NULL DEFAULT 0,
-  api_enabled INTEGER NOT NULL DEFAULT 0
-);
+// ───────────────────────────── identity ─────────────────────────────
+export const organizations = pgTable('organizations', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(), // exporter | provider | platform
+  name: text('name').notNull(),
+  description: text('description'),
+  city: text('city'),
+  state: text('state'),
+  country: text('country').notNull().default('India'),
+  phone: text('phone'),
+  website: text('website'),
+  contactEmail: text('contact_email'),
+  address: text('address'),
+  categories: textArr('categories'),
+  modes: textArr('modes'),
+  ports: textArr('ports'),
+  statesCovered: textArr('states_covered'),
+  tradeLanes: textArr('trade_lanes'),
+  cargoTypes: textArr('cargo_types'),
+  certifications: textArr('certifications'),
+  yearsInBusiness: integer('years_in_business'),
+  fleetSize: integer('fleet_size'),
+  warehouseSqft: integer('warehouse_sqft'),
+  capacityStatus: text('capacity_status').notNull().default('available'),
+  gstin: text('gstin'),
+  pan: text('pan'),
+  iec: text('iec'),
+  chaLicence: text('cha_licence'),
+  kycStatus: text('kyc_status').notNull().default('unsubmitted'),
+  kycNote: text('kyc_note'),
+  kycReviewedAt: ts('kyc_reviewed_at'),
+  kycReviewedBy: text('kyc_reviewed_by'),
+  ratingAvg: real('rating_avg').notNull().default(0),
+  ratingCount: integer('rating_count').notNull().default(0),
+  onTimeRate: real('on_time_rate'),
+  completedJobs: integer('completed_jobs').notNull().default(0),
+  responseHours: real('response_hours'),
+  isDemo: boolean('is_demo').notNull().default(false),
+  createdAt: created(),
+  updatedAt: updated(),
+  deletedAt: ts('deleted_at'),
+}, (t) => [index('org_kind_idx').on(t.kind), index('org_kyc_idx').on(t.kycStatus)]);
 
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner','member','admin')),
-  phone TEXT,
-  title TEXT,
-  created_at TEXT NOT NULL,
-  last_login_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_users_org ON users(org_id);
+/** One row per identifier check; records *how* it was checked so the UI never over-claims. */
+export const kycChecks = pgTable('kyc_checks', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  field: text('field').notNull(),
+  value: text('value').notNull(),
+  method: text('method').notNull(), // format | official_api | manual_document
+  ok: boolean('ok').notNull(),
+  message: text('message').notNull(),
+  checkedAt: created(),
+});
 
-CREATE TABLE IF NOT EXISTS shipments (
-  id TEXT PRIMARY KEY,
-  ref TEXT NOT NULL UNIQUE,
-  exporter_org_id TEXT NOT NULL REFERENCES organizations(id),
-  title TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('sea','air','road')),
-  incoterm TEXT,
-  cargo_type TEXT NOT NULL DEFAULT 'general',
-  commodity TEXT,
-  hs_code TEXT,
-  gross_weight_kg REAL,
-  volume_cbm REAL,
-  packages INTEGER,
-  container_type TEXT,
-  container_count INTEGER,
-  cargo_value REAL,
-  currency TEXT NOT NULL DEFAULT 'USD',
-  origin_city TEXT,
-  origin_port TEXT,
-  destination_port TEXT,
-  destination_country TEXT,
-  trade_lane TEXT,
-  consignee TEXT,
-  ready_date TEXT,
-  etd TEXT,
-  eta TEXT,
-  status TEXT NOT NULL DEFAULT 'planning',
-  notes TEXT,
-  external_ref TEXT,
-  created_by TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_shipments_exporter ON shipments(exporter_org_id);
+export const users = pgTable('users', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  email: text('email').notNull(),
+  name: text('name').notNull(),
+  phone: text('phone'),
+  passwordHash: text('password_hash'),
+  role: text('role').notNull().default('staff'), // owner | admin | staff | viewer
+  status: text('status').notNull().default('active'), // active | invited | disabled | deleted
+  emailVerifiedAt: ts('email_verified_at'),
+  mfaSecret: text('mfa_secret'),
+  mfaEnabled: boolean('mfa_enabled').notNull().default(false),
+  locale: text('locale').notNull().default('en'),
+  timezone: text('timezone').notNull().default('Asia/Kolkata'),
+  notificationPrefs: jsonb('notification_prefs').$type<Record<string, { inApp: boolean; email: boolean; sms: boolean; whatsapp: boolean }>>(),
+  failedLogins: integer('failed_logins').notNull().default(0),
+  lockedUntil: ts('locked_until'),
+  lastLoginAt: ts('last_login_at'),
+  isDemo: boolean('is_demo').notNull().default(false),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [uniqueIndex('users_email_uq').on(t.email), index('users_org_idx').on(t.orgId)]);
 
-CREATE TABLE IF NOT EXISTS shipment_parties (
-  shipment_id TEXT NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
-  org_id TEXT NOT NULL REFERENCES organizations(id),
-  role TEXT NOT NULL,
-  added_by TEXT,
-  added_at TEXT NOT NULL,
-  PRIMARY KEY (shipment_id, org_id, role)
-);
-CREATE INDEX IF NOT EXISTS idx_parties_org ON shipment_parties(org_id);
+export const sessions = pgTable('sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  tokenHash: text('token_hash').notNull(),
+  family: text('family').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  userAgent: text('user_agent'),
+  ip: text('ip'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('sessions_token_uq').on(t.tokenHash), index('sessions_user_idx').on(t.userId)]);
 
-CREATE TABLE IF NOT EXISTS milestones (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
-  code TEXT NOT NULL,
-  label TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  owner_role TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  planned_at TEXT,
-  actual_at TEXT,
-  location TEXT,
-  note TEXT,
-  is_departure INTEGER NOT NULL DEFAULT 0,
-  is_final INTEGER NOT NULL DEFAULT 0,
-  updated_by_org TEXT,
-  updated_by_label TEXT,
-  source TEXT,
-  updated_at TEXT,
-  UNIQUE (shipment_id, code)
-);
+/** Single-use tokens: email verification, password reset, team invite, MFA challenge. */
+export const authTokens = pgTable('auth_tokens', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').references(() => users.id),
+  kind: text('kind').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  data: jsonb('data').$type<Record<string, unknown>>(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('auth_tokens_hash_uq').on(t.tokenHash)]);
 
-CREATE TABLE IF NOT EXISTS tasks (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  description TEXT,
-  category TEXT,
-  assignee_org_id TEXT REFERENCES organizations(id),
-  milestone_code TEXT,
-  status TEXT NOT NULL DEFAULT 'assigned',
-  priority TEXT NOT NULL DEFAULT 'normal',
-  due_at TEXT,
-  blocked_reason TEXT,
-  created_by_org TEXT,
-  created_by_label TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  acknowledged_at TEXT,
-  completed_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_tasks_shipment ON tasks(shipment_id);
-CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_org_id);
+export const consents = pgTable('consents', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  purpose: text('purpose').notNull(), // platform_terms | marketing
+  version: text('version').notNull(),
+  grantedAt: created(),
+  withdrawnAt: ts('withdrawn_at'),
+});
 
-CREATE TABLE IF NOT EXISTS documents (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
-  group_id TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1,
-  doc_type TEXT NOT NULL,
-  title TEXT NOT NULL,
-  file_name TEXT NOT NULL,
-  stored_name TEXT NOT NULL,
-  mime TEXT,
-  size INTEGER,
-  sha256 TEXT,
-  visibility TEXT NOT NULL DEFAULT 'all_parties' CHECK (visibility IN ('all_parties','restricted')),
-  status TEXT NOT NULL DEFAULT 'shared' CHECK (status IN ('shared','approved','rejected','superseded')),
-  review_note TEXT,
-  task_id TEXT,
-  uploaded_by_org TEXT NOT NULL,
-  uploaded_by_label TEXT,
-  source TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_documents_shipment ON documents(shipment_id);
+export const dataRequests = pgTable('data_requests', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  kind: text('kind').notNull(), // export | delete
+  status: text('status').notNull().default('pending'), // pending | completed | rejected
+  note: text('note'),
+  createdAt: created(),
+  processedAt: ts('processed_at'),
+  processedBy: text('processed_by'),
+});
 
-CREATE TABLE IF NOT EXISTS document_shares (
-  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  org_id TEXT NOT NULL,
-  PRIMARY KEY (document_id, org_id)
-);
+/** Invitations to bring a provider that is not yet on Softlink. */
+export const partnerInvites = pgTable('partner_invites', {
+  id: text('id').primaryKey(),
+  fromOrgId: text('from_org_id').notNull().references(() => organizations.id),
+  email: text('email').notNull(),
+  companyName: text('company_name').notNull(),
+  category: text('category').notNull(),
+  message: text('message'),
+  shipmentId: text('shipment_id'),
+  tokenHash: text('token_hash').notNull(),
+  status: text('status').notNull().default('sent'), // sent | joined | expired
+  joinedOrgId: text('joined_org_id'),
+  createdAt: created(),
+  expiresAt: ts('expires_at').notNull(),
+});
 
-CREATE TABLE IF NOT EXISTS service_requests (
-  id TEXT PRIMARY KEY,
-  ref TEXT NOT NULL UNIQUE,
-  exporter_org_id TEXT NOT NULL REFERENCES organizations(id),
-  shipment_id TEXT REFERENCES shipments(id),
-  category TEXT NOT NULL,
-  title TEXT NOT NULL,
-  description TEXT,
-  mode TEXT,
-  cargo_type TEXT,
-  commodity TEXT,
-  origin_city TEXT,
-  origin_port TEXT,
-  destination_port TEXT,
-  destination_country TEXT,
-  trade_lane TEXT,
-  gross_weight_kg REAL,
-  volume_cbm REAL,
-  container_type TEXT,
-  container_count INTEGER,
-  needed_by TEXT,
-  visibility TEXT NOT NULL DEFAULT 'invited' CHECK (visibility IN ('invited','open')),
-  status TEXT NOT NULL DEFAULT 'open',
-  awarded_quote_id TEXT,
-  created_by TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+// ───────────────────────────── RFQ ─────────────────────────────
+export const serviceRequests = pgTable('service_requests', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull(),
+  exporterOrgId: text('exporter_org_id').notNull().references(() => organizations.id),
+  shipmentId: text('shipment_id'),
+  teamPlanId: text('team_plan_id'),
+  category: text('category').notNull(),
+  title: text('title').notNull(),
+  details: text('details'),
+  mode: text('mode'),
+  cargoType: text('cargo_type').notNull().default('general'),
+  commodity: text('commodity'),
+  originCity: text('origin_city'),
+  originState: text('origin_state'),
+  originPort: text('origin_port'),
+  destCountry: text('dest_country'),
+  destPort: text('dest_port'),
+  tradeLane: text('trade_lane'),
+  incoterm: text('incoterm'),
+  grossWeightKg: doublePrecision('gross_weight_kg'),
+  volumeCbm: doublePrecision('volume_cbm'),
+  packages: integer('packages'),
+  containers: jsonb('containers').$type<{ type: string; count: number }[]>().notNull().default([]),
+  hazardous: boolean('hazardous').notNull().default(false),
+  cargoReadyDate: ts('cargo_ready_date'),
+  quoteDeadline: ts('quote_deadline').notNull(),
+  visibility: text('visibility').notNull().default('invited'),
+  status: text('status').notNull().default('open'),
+  awardedQuoteId: text('awarded_quote_id'),
+  createdBy: text('created_by').notNull(),
+  isDemo: boolean('is_demo').notNull().default(false),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [uniqueIndex('req_ref_uq').on(t.ref), index('req_exporter_idx').on(t.exporterOrgId), index('req_status_idx').on(t.status, t.category)]);
 
-CREATE TABLE IF NOT EXISTS request_invites (
-  request_id TEXT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
-  provider_org_id TEXT NOT NULL REFERENCES organizations(id),
-  match_score REAL,
-  match_reasons TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','viewed','declined','quoted')),
-  invited_at TEXT NOT NULL,
-  responded_at TEXT,
-  PRIMARY KEY (request_id, provider_org_id)
-);
-CREATE INDEX IF NOT EXISTS idx_invites_provider ON request_invites(provider_org_id);
+export const requestInvites = pgTable('request_invites', {
+  requestId: text('request_id').notNull().references(() => serviceRequests.id),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  status: text('status').notNull().default('invited'),
+  matchScore: integer('match_score'),
+  matchReasons: jsonb('match_reasons').$type<string[]>(),
+  declineReason: text('decline_reason'),
+  invitedAt: created(),
+  respondedAt: ts('responded_at'),
+}, (t) => [primaryKey({ columns: [t.requestId, t.orgId] }), index('invites_org_idx').on(t.orgId)]);
 
-CREATE TABLE IF NOT EXISTS quotes (
-  id TEXT PRIMARY KEY,
-  request_id TEXT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
-  provider_org_id TEXT NOT NULL REFERENCES organizations(id),
-  amount REAL NOT NULL,
-  currency TEXT NOT NULL DEFAULT 'INR',
-  transit_days INTEGER,
-  valid_until TEXT,
-  line_items TEXT NOT NULL DEFAULT '[]',
-  terms TEXT,
-  status TEXT NOT NULL DEFAULT 'submitted',
-  submitted_by_label TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_quotes_request ON quotes(request_id);
+export const quotes = pgTable('quotes', {
+  id: text('id').primaryKey(),
+  requestId: text('request_id').notNull().references(() => serviceRequests.id),
+  providerOrgId: text('provider_org_id').notNull().references(() => organizations.id),
+  version: integer('version').notNull().default(1),
+  status: text('status').notNull().default('submitted'),
+  currency: text('currency').notNull(),
+  totalMinor: money('total_minor').notNull(),
+  validUntil: ts('valid_until').notNull(),
+  transitDays: integer('transit_days'),
+  inclusions: textArr('inclusions'),
+  exclusions: textArr('exclusions'),
+  notes: text('notes'),
+  rejectReason: text('reject_reason'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  decidedAt: ts('decided_at'),
+}, (t) => [index('quotes_req_idx').on(t.requestId), index('quotes_provider_idx').on(t.providerOrgId)]);
 
-CREATE TABLE IF NOT EXISTS conversations (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('shipment','request','direct')),
-  shipment_id TEXT,
-  request_id TEXT,
-  title TEXT,
-  created_at TEXT NOT NULL,
-  last_message_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_conv_shipment ON conversations(shipment_id);
+export const quoteItems = pgTable('quote_items', {
+  id: text('id').primaryKey(),
+  quoteId: text('quote_id').notNull().references(() => quotes.id),
+  description: text('description').notNull(),
+  quantity: doublePrecision('quantity').notNull(),
+  unit: text('unit').notNull(),
+  unitPriceMinor: money('unit_price_minor').notNull(),
+  amountMinor: money('amount_minor').notNull(),
+  seq: integer('seq').notNull(),
+});
 
-CREATE TABLE IF NOT EXISTS conversation_members (
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  org_id TEXT NOT NULL,
-  PRIMARY KEY (conversation_id, org_id)
-);
-CREATE INDEX IF NOT EXISTS idx_conv_members_org ON conversation_members(org_id);
+export const teamPlans = pgTable('team_plans', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull(),
+  exporterOrgId: text('exporter_org_id').notNull(),
+  proposal: jsonb('proposal').$type<unknown>().notNull(),
+  status: text('status').notNull().default('draft'), // draft | sent
+  sentAt: ts('sent_at'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+});
 
-CREATE TABLE IF NOT EXISTS messages (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  user_id TEXT,
-  org_id TEXT,
-  author_label TEXT,
-  body TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'message' CHECK (kind IN ('message','query','system')),
-  query_status TEXT,
-  ref_type TEXT,
-  ref_id TEXT,
-  attachments TEXT NOT NULL DEFAULT '[]',
-  resolved_at TEXT,
-  resolved_by_label TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+// ───────────────────────────── shipments ─────────────────────────────
+export const shipments = pgTable('shipments', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull(), // ShipID, e.g. SL-26-00042
+  exporterOrgId: text('exporter_org_id').notNull().references(() => organizations.id),
+  title: text('title').notNull(),
+  status: text('status').notNull().default('planning'),
+  mode: text('mode').notNull(),
+  incoterm: text('incoterm').notNull(),
+  buyerName: text('buyer_name').notNull(),
+  buyerAddress: text('buyer_address'),
+  buyerEmail: text('buyer_email'),
+  consigneeName: text('consignee_name'),
+  consigneeAddress: text('consignee_address'),
+  poNumber: text('po_number'),
+  invoiceNo: text('invoice_no'),
+  commodity: text('commodity').notNull(),
+  hsCode: text('hs_code'),
+  cargoType: text('cargo_type').notNull().default('general'),
+  hazardous: boolean('hazardous').notNull().default(false),
+  unNumber: text('un_number'),
+  temperature: text('temperature'),
+  originCity: text('origin_city').notNull(),
+  originState: text('origin_state'),
+  pickupAddress: text('pickup_address'),
+  originPort: text('origin_port').notNull(),
+  destCountry: text('dest_country').notNull(),
+  destPort: text('dest_port'),
+  destCity: text('dest_city'),
+  tradeLane: text('trade_lane'),
+  packages: integer('packages'),
+  packageType: text('package_type'),
+  grossWeightKg: doublePrecision('gross_weight_kg'),
+  netWeightKg: doublePrecision('net_weight_kg'),
+  volumeCbm: doublePrecision('volume_cbm'),
+  containers: jsonb('containers').$type<{ type: string; count: number }[]>().notNull().default([]),
+  invoiceValueMinor: money('invoice_value_minor'),
+  invoiceCurrency: text('invoice_currency'),
+  paymentTerms: text('payment_terms'),
+  cargoReadyDate: ts('cargo_ready_date'),
+  etd: ts('etd'),
+  eta: ts('eta'),
+  vesselOrFlight: text('vessel_or_flight'),
+  voyageNo: text('voyage_no'),
+  bookingNo: text('booking_no'),
+  blNo: text('bl_no'),
+  containerNos: textArr('container_nos'),
+  vehicleNo: text('vehicle_no'),
+  sbNo: text('sb_no'),
+  sbDate: ts('sb_date'),
+  leoDate: ts('leo_date'),
+  notes: text('notes'),
+  cancelReason: text('cancel_reason'),
+  version: integer('version').notNull().default(1),
+  createdBy: text('created_by').notNull(),
+  isDemo: boolean('is_demo').notNull().default(false),
+  createdAt: created(),
+  updatedAt: updated(),
+  deliveredAt: ts('delivered_at'),
+  closedAt: ts('closed_at'),
+}, (t) => [uniqueIndex('shp_ref_uq').on(t.ref), index('shp_exporter_idx').on(t.exporterOrgId, t.status)]);
 
-CREATE TABLE IF NOT EXISTS conversation_reads (
-  conversation_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  last_read_at TEXT NOT NULL,
-  PRIMARY KEY (conversation_id, user_id)
-);
+/** Master Shipment Profile change history. */
+export const shipmentHistory = pgTable('shipment_history', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  version: integer('version').notNull(),
+  changes: jsonb('changes').$type<Record<string, [unknown, unknown]>>().notNull(),
+  source: text('source').notNull(),
+  actorUserId: text('actor_user_id'),
+  actorOrgId: text('actor_org_id'),
+  createdAt: created(),
+}, (t) => [index('shp_hist_idx').on(t.shipmentId)]);
 
-CREATE TABLE IF NOT EXISTS notifications (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type TEXT NOT NULL,
-  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info','success','warning','critical')),
-  title TEXT NOT NULL,
-  body TEXT,
-  link TEXT,
-  dedupe_key TEXT,
-  read_at TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(user_id, dedupe_key);
+export const shipmentParties = pgTable('shipment_parties', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  role: text('role').notNull(),
+  status: text('status').notNull().default('invited'),
+  permissions: jsonb('permissions').$type<PartyPermissions>().notNull(),
+  sourceQuoteId: text('source_quote_id'),
+  invitedBy: text('invited_by'),
+  message: text('message'),
+  joinedAt: ts('joined_at'),
+  endedAt: ts('ended_at'),
+  endReason: text('end_reason'),
+  replacedByPartyId: text('replaced_by_party_id'),
+  createdAt: created(),
+}, (t) => [index('parties_shp_idx').on(t.shipmentId), index('parties_org_idx').on(t.orgId, t.status)]);
 
-CREATE TABLE IF NOT EXISTS activity (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT,
-  request_id TEXT,
-  org_id TEXT,
-  actor_label TEXT,
-  source TEXT,
-  type TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  data TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_activity_shipment ON activity(shipment_id, created_at);
+export const milestones = pgTable('milestones', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  code: text('code').notNull(),
+  label: text('label').notNull(),
+  seq: integer('seq').notNull(),
+  ownerRole: text('owner_role').notNull(),
+  responsibility: text('responsibility').notNull().default('seller'),
+  after: textArr('after_codes'),
+  status: text('status').notNull().default('pending'),
+  plannedAt: ts('planned_at'),
+  actualAt: ts('actual_at'),
+  location: text('location'),
+  note: text('note'),
+  blockedReason: text('blocked_reason'),
+  isDeparture: boolean('is_departure').notNull().default(false),
+  isArrival: boolean('is_arrival').notNull().default(false),
+  isFinal: boolean('is_final').notNull().default(false),
+  isBooking: boolean('is_booking').notNull().default(false),
+  satisfiesCutoff: text('satisfies_cutoff'),
+  updatedBy: text('updated_by'),
+  updatedAt: updated(),
+}, (t) => [uniqueIndex('ms_shp_code_uq').on(t.shipmentId, t.code), index('ms_status_idx').on(t.status, t.plannedAt)]);
 
-CREATE TABLE IF NOT EXISTS reviews (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT NOT NULL REFERENCES shipments(id),
-  provider_org_id TEXT NOT NULL REFERENCES organizations(id),
-  exporter_org_id TEXT NOT NULL REFERENCES organizations(id),
-  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-  on_time INTEGER NOT NULL DEFAULT 1,
-  comment TEXT,
-  created_at TEXT NOT NULL,
-  UNIQUE (shipment_id, provider_org_id)
-);
+export const cutoffs = pgTable('cutoffs', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  kind: text('kind').notNull(),
+  dueAt: ts('due_at').notNull(),
+  ownerRole: text('owner_role').notNull(),
+  status: text('status').notNull().default('open'),
+  metAt: ts('met_at'),
+  source: text('source').notNull().default('default'), // default | carrier | manual
+  note: text('note'),
+  warnedHours: integer('warned_hours').array().notNull().default(sql`'{}'::integer[]`),
+}, (t) => [uniqueIndex('cutoff_shp_kind_uq').on(t.shipmentId, t.kind)]);
 
-CREATE TABLE IF NOT EXISTS api_keys (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  prefix TEXT NOT NULL,
-  key_hash TEXT NOT NULL UNIQUE,
-  scopes TEXT NOT NULL DEFAULT '[]',
-  created_by TEXT,
-  created_at TEXT NOT NULL,
-  last_used_at TEXT,
-  revoked_at TEXT
-);
+export const tasks = pgTable('tasks', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  milestoneId: text('milestone_id'),
+  title: text('title').notNull(),
+  description: text('description'),
+  assigneeOrgId: text('assignee_org_id').notNull().references(() => organizations.id),
+  assigneeRole: text('assignee_role').notNull(),
+  priority: text('priority').notNull().default('normal'),
+  status: text('status').notNull().default('assigned'),
+  dueAt: ts('due_at'),
+  blockedReason: text('blocked_reason'),
+  /** What the task is waiting for (task | query | info_request | document | milestone) – feeds the Deadlock Breaker. */
+  blockedOnType: text('blocked_on_type'),
+  blockedOnId: text('blocked_on_id'),
+  declineReason: text('decline_reason'),
+  createdBy: text('created_by').notNull(),
+  createdByOrgId: text('created_by_org_id').notNull(),
+  acceptedAt: ts('accepted_at'),
+  startedAt: ts('started_at'),
+  completedAt: ts('completed_at'),
+  lastActivityAt: ts('last_activity_at').notNull().defaultNow(),
+  version: integer('version').notNull().default(1),
+  createdAt: created(),
+}, (t) => [index('tasks_shp_idx').on(t.shipmentId), index('tasks_assignee_idx').on(t.assigneeOrgId, t.status)]);
 
-CREATE TABLE IF NOT EXISTS webhooks (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  url TEXT NOT NULL,
-  secret TEXT NOT NULL,
-  events TEXT NOT NULL DEFAULT '["*"]',
-  active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL,
-  last_status INTEGER,
-  last_delivery_at TEXT,
-  failure_count INTEGER NOT NULL DEFAULT 0
-);
+export const taskDependencies = pgTable('task_dependencies', {
+  taskId: text('task_id').notNull().references(() => tasks.id),
+  dependsOnTaskId: text('depends_on_task_id').notNull().references(() => tasks.id),
+}, (t) => [primaryKey({ columns: [t.taskId, t.dependsOnTaskId] })]);
 
-CREATE TABLE IF NOT EXISTS webhook_deliveries (
-  id TEXT PRIMARY KEY,
-  webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
-  event TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  status_code INTEGER,
-  success INTEGER NOT NULL DEFAULT 0,
-  attempt INTEGER NOT NULL DEFAULT 1,
-  error TEXT,
-  duration_ms INTEGER,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_deliveries_webhook ON webhook_deliveries(webhook_id, created_at);
+/** Promise Ledger: who committed to what, by when, and whether it was kept. */
+export const promises = pgTable('promises', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  userId: text('user_id'),
+  taskId: text('task_id'),
+  milestoneId: text('milestone_id'),
+  statement: text('statement').notNull(),
+  dueAt: ts('due_at').notNull(),
+  status: text('status').notNull().default('open'),
+  source: text('source').notNull(), // task_accept | quote | cutoff | manual
+  resolvedAt: ts('resolved_at'),
+  createdAt: created(),
+}, (t) => [index('promises_shp_idx').on(t.shipmentId), index('promises_open_idx').on(t.status, t.dueAt)]);
 
-CREATE TABLE IF NOT EXISTS imports (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL,
-  user_label TEXT,
-  kind TEXT NOT NULL,
-  file_name TEXT,
-  total_rows INTEGER NOT NULL DEFAULT 0,
-  ok_rows INTEGER NOT NULL DEFAULT 0,
-  error_rows INTEGER NOT NULL DEFAULT 0,
-  errors TEXT NOT NULL DEFAULT '[]',
-  created_at TEXT NOT NULL
-);
+/** Verified Handover: both sides confirm quantity and condition. */
+export const handovers = pgTable('handovers', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  milestoneId: text('milestone_id'),
+  fromOrgId: text('from_org_id').notNull(),
+  toOrgId: text('to_org_id').notNull(),
+  location: text('location').notNull(),
+  packages: integer('packages').notNull(),
+  grossWeightKg: doublePrecision('gross_weight_kg'),
+  sealNo: text('seal_no'),
+  containerNo: text('container_no'),
+  condition: text('condition').notNull(),
+  notes: text('notes'),
+  photoDocumentIds: textArr('photo_document_ids'),
+  status: text('status').notNull().default('pending'),
+  packagesReceived: integer('packages_received'),
+  receivedCondition: text('received_condition'),
+  receiverNote: text('receiver_note'),
+  createdBy: text('created_by').notNull(),
+  confirmedBy: text('confirmed_by'),
+  confirmedAt: ts('confirmed_at'),
+  createdAt: created(),
+}, (t) => [index('handover_shp_idx').on(t.shipmentId)]);
 
-CREATE TABLE IF NOT EXISTS guest_links (
-  id TEXT PRIMARY KEY,
-  token_hash TEXT NOT NULL UNIQUE,
-  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  shipment_id TEXT NOT NULL,
-  org_id TEXT NOT NULL,
-  contact_label TEXT,
-  created_by_label TEXT,
-  created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  last_used_at TEXT,
-  revoked_at TEXT
-);
+export const exceptions = pgTable('exceptions', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  type: text('type').notNull(),
+  severity: text('severity').notNull(),
+  title: text('title').notNull(),
+  description: text('description'),
+  ownerOrgId: text('owner_org_id'),
+  status: text('status').notNull().default('open'),
+  source: text('source').notNull(), // user | system
+  dedupeKey: text('dedupe_key'),
+  raisedByOrgId: text('raised_by_org_id'),
+  raisedByUserId: text('raised_by_user_id'),
+  related: jsonb('related').$type<Record<string, string>>(),
+  escalationLevel: integer('escalation_level').notNull().default(0),
+  createdAt: created(),
+  updatedAt: updated(),
+  resolvedAt: ts('resolved_at'),
+}, (t) => [uniqueIndex('exc_dedupe_uq').on(t.dedupeKey), index('exc_shp_idx').on(t.shipmentId, t.status)]);
 
-CREATE TABLE IF NOT EXISTS scheduler_marks (
-  key TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL
-);
+export const exceptionEvents = pgTable('exception_events', {
+  id: text('id').primaryKey(),
+  exceptionId: text('exception_id').notNull().references(() => exceptions.id),
+  action: text('action').notNull(),
+  note: text('note'),
+  actorUserId: text('actor_user_id'),
+  actorOrgId: text('actor_org_id'),
+  createdAt: created(),
+}, (t) => [index('exc_ev_idx').on(t.exceptionId)]);
 
-CREATE TABLE IF NOT EXISTS schema_migrations (
-  id INTEGER PRIMARY KEY,
-  applied_at TEXT NOT NULL
-);
-`;
+// ───────────────────────────── documents ─────────────────────────────
+export const documents = pgTable('documents', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  groupId: text('group_id').notNull(),
+  version: integer('version').notNull().default(1),
+  docType: text('doc_type').notNull(),
+  title: text('title').notNull(),
+  filename: text('filename').notNull(),
+  mime: text('mime').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  storageKey: text('storage_key').notNull(),
+  uploadedByOrgId: text('uploaded_by_org_id').notNull(),
+  uploadedByUserId: text('uploaded_by_user_id'),
+  uploadSource: text('upload_source').notNull().default('ui'),
+  status: text('status').notNull().default('uploaded'),
+  reviewNote: text('review_note'),
+  reviewedBy: text('reviewed_by'),
+  reviewedAt: ts('reviewed_at'),
+  visibility: text('visibility').notNull().default('all_parties'),
+  visibleRoles: textArr('visible_roles'),
+  visibleOrgIds: textArr('visible_org_ids'),
+  scanStatus: text('scan_status').notNull().default('not_scanned'),
+  extraction: jsonb('extraction').$type<{ mode: string; fields: Record<string, unknown>; confidence?: Record<string, number>; at: string } | null>(),
+  extractionStatus: text('extraction_status').notNull().default('none'), // none | suggested | confirmed
+  confirmedFields: jsonb('confirmed_fields').$type<Record<string, unknown> | null>(),
+  confirmedBy: text('confirmed_by'),
+  createdAt: created(),
+}, (t) => [index('docs_shp_idx').on(t.shipmentId, t.docType), index('docs_group_idx').on(t.groupId)]);
 
-/** Ordered, append-only list of migrations applied after SCHEMA. */
-export const MIGRATIONS: { id: number; sql: string }[] = [];
+export const documentRequirements = pgTable('document_requirements', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  docType: text('doc_type').notNull(),
+  ownerRole: text('owner_role').notNull(),
+  required: boolean('required').notNull().default(true),
+  reason: text('reason').notNull(),
+  neededBefore: text('needed_before'),
+  source: text('source').notNull().default('rule'), // rule | user
+  waived: boolean('waived').notNull().default(false),
+  waivedReason: text('waived_reason'),
+  updatedBy: text('updated_by'),
+}, (t) => [uniqueIndex('docreq_shp_type_uq').on(t.shipmentId, t.docType)]);
+
+/** Expiring no-login links: document download, task update (driver), buyer tracking. */
+export const shareLinks = pgTable('share_links', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(), // document | task | buyer
+  targetId: text('target_id').notNull(),
+  shipmentId: text('shipment_id').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  label: text('label'),
+  createdBy: text('created_by').notNull(),
+  createdByOrgId: text('created_by_org_id').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastUsedAt: ts('last_used_at'),
+  useCount: integer('use_count').notNull().default(0),
+  createdAt: created(),
+}, (t) => [uniqueIndex('links_hash_uq').on(t.tokenHash)]);
+
+/** Information Gap Engine: one question per shipment+field, many askers, one answer. */
+export const infoRequests = pgTable('info_requests', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  fieldKey: text('field_key').notNull(),
+  question: text('question').notNull(),
+  status: text('status').notNull().default('open'),
+  answer: text('answer'),
+  answeredBy: text('answered_by'),
+  answeredAt: ts('answered_at'),
+  sharedWithRoles: textArr('shared_with_roles'),
+  createdAt: created(),
+}, (t) => [index('info_shp_idx').on(t.shipmentId, t.fieldKey, t.status)]);
+
+export const infoRequestAskers = pgTable('info_request_askers', {
+  infoRequestId: text('info_request_id').notNull().references(() => infoRequests.id),
+  orgId: text('org_id').notNull(),
+  userId: text('user_id'),
+  question: text('question').notNull(),
+  askedAt: created(),
+}, (t) => [primaryKey({ columns: [t.infoRequestId, t.orgId] })]);
+
+// ───────────────────────────── communication ─────────────────────────────
+export const conversations = pgTable('conversations', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(), // shipment | task | request | direct
+  shipmentId: text('shipment_id'),
+  taskId: text('task_id'),
+  requestId: text('request_id'),
+  title: text('title'),
+  createdAt: created(),
+  lastMessageAt: ts('last_message_at'),
+}, (t) => [index('conv_shp_idx').on(t.shipmentId), index('conv_task_idx').on(t.taskId), index('conv_req_idx').on(t.requestId)]);
+
+export const conversationMembers = pgTable('conversation_members', {
+  conversationId: text('conversation_id').notNull().references(() => conversations.id),
+  orgId: text('org_id').notNull(),
+  lastReadAt: ts('last_read_at'),
+}, (t) => [primaryKey({ columns: [t.conversationId, t.orgId] })]);
+
+export const messages = pgTable('messages', {
+  id: text('id').primaryKey(),
+  conversationId: text('conversation_id').notNull().references(() => conversations.id),
+  senderUserId: text('sender_user_id'),
+  senderOrgId: text('sender_org_id'),
+  senderLabel: text('sender_label'),
+  kind: text('kind').notNull().default('text'), // text | system
+  body: text('body').notNull(),
+  clientId: text('client_id'),
+  createdAt: created(),
+}, (t) => [index('msg_conv_idx').on(t.conversationId, t.createdAt), uniqueIndex('msg_client_uq').on(t.conversationId, t.clientId)]);
+
+export const queries = pgTable('queries', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  taskId: text('task_id'),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  raisedByOrgId: text('raised_by_org_id').notNull(),
+  raisedByUserId: text('raised_by_user_id'),
+  ownerOrgId: text('owner_org_id').notNull(),
+  status: text('status').notNull().default('open'),
+  dueAt: ts('due_at'),
+  createdAt: created(),
+  resolvedAt: ts('resolved_at'),
+}, (t) => [index('queries_shp_idx').on(t.shipmentId, t.status), index('queries_owner_idx').on(t.ownerOrgId, t.status)]);
+
+export const queryReplies = pgTable('query_replies', {
+  id: text('id').primaryKey(),
+  queryId: text('query_id').notNull().references(() => queries.id),
+  orgId: text('org_id').notNull(),
+  userId: text('user_id'),
+  body: text('body').notNull(),
+  createdAt: created(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  type: text('type').notNull(),
+  severity: text('severity').notNull().default('info'),
+  title: text('title').notNull(),
+  body: text('body'),
+  link: text('link'),
+  shipmentId: text('shipment_id'),
+  readAt: ts('read_at'),
+  createdAt: created(),
+}, (t) => [index('notif_user_idx').on(t.userId, t.readAt, t.createdAt)]);
+
+/** Every outgoing email/SMS/WhatsApp. Without provider keys they stay here as the dev outbox. */
+export const outbox = pgTable('outbox', {
+  id: text('id').primaryKey(),
+  channel: text('channel').notNull(),
+  to: text('to').notNull(),
+  subject: text('subject'),
+  body: text('body').notNull(),
+  status: text('status').notNull(), // dev_outbox | sent | failed | skipped
+  provider: text('provider').notNull(),
+  error: text('error'),
+  userId: text('user_id'),
+  createdAt: created(),
+}, (t) => [index('outbox_created_idx').on(t.createdAt)]);
+
+// ───────────────────────────── reviews, disputes, audit ─────────────────────────────
+export const reviews = pgTable('reviews', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => shipments.id),
+  fromOrgId: text('from_org_id').notNull(),
+  toOrgId: text('to_org_id').notNull(),
+  rating: integer('rating').notNull(),
+  onTime: boolean('on_time').notNull(),
+  comment: text('comment'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('review_uq').on(t.shipmentId, t.fromOrgId, t.toOrgId), index('review_to_idx').on(t.toOrgId)]);
+
+export const disputes = pgTable('disputes', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id'),
+  raisedByOrgId: text('raised_by_org_id').notNull(),
+  againstOrgId: text('against_org_id').notNull(),
+  subject: text('subject').notNull(),
+  description: text('description').notNull(),
+  status: text('status').notNull().default('open'),
+  resolution: text('resolution'),
+  handledBy: text('handled_by'),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const auditLog = pgTable('audit_log', {
+  id: text('id').primaryKey(),
+  at: created(),
+  actorUserId: text('actor_user_id'),
+  actorOrgId: text('actor_org_id'),
+  actorLabel: text('actor_label'),
+  source: text('source').notNull(), // ui | api | import | guest | system
+  action: text('action').notNull(),
+  entity: text('entity').notNull(),
+  entityId: text('entity_id'),
+  shipmentId: text('shipment_id'),
+  summary: text('summary'),
+  data: jsonb('data').$type<Record<string, unknown>>(),
+  ip: text('ip'),
+}, (t) => [index('audit_shp_idx').on(t.shipmentId, t.at), index('audit_at_idx').on(t.at), index('audit_org_idx').on(t.actorOrgId, t.at)]);
+
+// ───────────────────────────── jobs & integrations ─────────────────────────────
+export const jobs = pgTable('jobs', {
+  id: text('id').primaryKey(),
+  type: text('type').notNull(),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  status: text('status').notNull().default('queued'), // queued | running | done | failed | dead
+  attempts: integer('attempts').notNull().default(0),
+  maxAttempts: integer('max_attempts').notNull().default(5),
+  runAt: ts('run_at').notNull().defaultNow(),
+  lockedAt: ts('locked_at'),
+  lockedBy: text('locked_by'),
+  lastError: text('last_error'),
+  idempotencyKey: text('idempotency_key'),
+  createdAt: created(),
+  finishedAt: ts('finished_at'),
+}, (t) => [index('jobs_ready_idx').on(t.status, t.runAt), uniqueIndex('jobs_idem_uq').on(t.idempotencyKey)]);
+
+/** Keys for scheduler conditions already acted on (so a reminder fires once). */
+export const schedulerMarks = pgTable('scheduler_marks', {
+  key: text('key').primaryKey(),
+  createdAt: created(),
+});
+
+export const apiKeys = pgTable('api_keys', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  name: text('name').notNull(),
+  prefix: text('prefix').notNull(),
+  keyHash: text('key_hash').notNull(),
+  scopes: textArr('scopes'),
+  createdBy: text('created_by').notNull(),
+  lastUsedAt: ts('last_used_at'),
+  revokedAt: ts('revoked_at'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('apikey_hash_uq').on(t.keyHash)]);
+
+export const webhooks = pgTable('webhooks', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  url: text('url').notNull(),
+  description: text('description'),
+  events: textArr('events'),
+  secret: text('secret').notNull(),
+  active: boolean('active').notNull().default(true),
+  consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+  createdAt: created(),
+});
+
+export const webhookDeliveries = pgTable('webhook_deliveries', {
+  id: text('id').primaryKey(),
+  webhookId: text('webhook_id').notNull().references(() => webhooks.id),
+  eventId: text('event_id').notNull(),
+  event: text('event').notNull(),
+  payload: jsonb('payload').$type<unknown>().notNull(),
+  status: text('status').notNull().default('pending'), // pending | delivered | failed | dead
+  attempts: integer('attempts').notNull().default(0),
+  responseStatus: integer('response_status'),
+  error: text('error'),
+  createdAt: created(),
+  deliveredAt: ts('delivered_at'),
+}, (t) => [uniqueIndex('wh_delivery_uq').on(t.webhookId, t.eventId), index('wh_status_idx').on(t.status)]);
+
+/** Idempotency for API POSTs (Idempotency-Key header) and inbound events (carrier webhooks). */
+export const idempotencyKeys = pgTable('idempotency_keys', {
+  key: text('key').primaryKey(), // scope:orgOrUser:key
+  status: integer('status').notNull(),
+  response: jsonb('response').$type<unknown>(),
+  createdAt: created(),
+});
+
+export const imports = pgTable('imports', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  kind: text('kind').notNull(), // shipments | milestones
+  filename: text('filename').notNull(),
+  storageKey: text('storage_key').notNull(),
+  headers: textArr('headers'),
+  suggestedMapping: jsonb('suggested_mapping').$type<Record<string, string | null>>(),
+  mapping: jsonb('mapping').$type<Record<string, string | null>>(),
+  status: text('status').notNull().default('uploaded'), // uploaded | previewed | completed | failed
+  totalRows: integer('total_rows').notNull().default(0),
+  summary: jsonb('summary').$type<Record<string, unknown>>(),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+});
+
+export const counters = pgTable('counters', {
+  name: text('name').primaryKey(),
+  value: integer('value').notNull().default(0),
+});
+
+
+// ═════════════════════════════ Shipment Control Room (exporter ↔ customs broker) ═════════════════════════════
+// Separate from the marketplace `shipments` table: a control-room shipment can be a draft with most
+// fields unknown, and creates no plans, cutoffs or document checklists by itself.
+
+export const exportShipments = pgTable('export_shipments', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull(),
+  orgId: text('org_id').notNull().references(() => organizations.id),
+  status: text('status').notNull().default('draft'), // draft | active | completed | cancelled
+  poRef: text('po_ref'),
+  mode: text('mode'), // sea | air | road | other
+  originCountry: text('origin_country').notNull().default('India'),
+  destCountry: text('dest_country'),
+  dispatchPlace: text('dispatch_place'),
+  loadingPort: text('loading_port'),
+  destPort: text('dest_port'),
+  cargoReadyDate: text('cargo_ready_date'), // YYYY-MM-DD as entered (a calendar date, not an instant)
+  targetShipDate: text('target_ship_date'),
+  goodsDescription: text('goods_description'),
+  hsCode: text('hs_code'),
+  hsNeedsConfirmation: boolean('hs_needs_confirmation').notNull().default(false),
+  quantity: doublePrecision('quantity'),
+  quantityUnit: text('quantity_unit'),
+  packages: integer('packages'),
+  packageType: text('package_type'),
+  grossWeightKg: doublePrecision('gross_weight_kg'),
+  netWeightKg: doublePrecision('net_weight_kg'),
+  dimensions: text('dimensions'),
+  volumeCbm: doublePrecision('volume_cbm'),
+  currency: text('currency'),
+  valueMinor: money('value_minor'),
+  invoiceNo: text('invoice_no'),
+  invoiceDate: text('invoice_date'),
+  goodsOriginCountry: text('goods_origin_country'),
+  incoterm: text('incoterm'),
+  incotermPlace: text('incoterm_place'),
+  otherTerms: text('other_terms'),
+  version: integer('version').notNull().default(1),
+  createdBy: text('created_by').notNull(),
+  activatedAt: ts('activated_at'),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [uniqueIndex('xshp_ref_uq').on(t.ref), index('xshp_org_idx').on(t.orgId, t.status)]);
+
+/** Every change to shipment information after creation; the original values are kept. */
+export const exportShipmentRevisions = pgTable('export_shipment_revisions', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  version: integer('version').notNull(),
+  changes: jsonb('changes').$type<Record<string, [unknown, unknown]>>().notNull(),
+  actorName: text('actor_name').notNull(),
+  actorUserId: text('actor_user_id'),
+  brokerReviewNeeded: boolean('broker_review_needed').notNull().default(false),
+  brokerAcknowledgedAt: ts('broker_acknowledged_at'),
+  brokerAcknowledgedBy: text('broker_acknowledged_by'),
+  createdAt: created(),
+}, (t) => [index('xrev_shp_idx').on(t.shipmentId, t.version)]);
+
+export const crDocuments = pgTable('cr_documents', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  groupId: text('group_id').notNull(),
+  version: integer('version').notNull().default(1),
+  docType: text('doc_type').notNull(),
+  title: text('title').notNull(),
+  filename: text('filename').notNull(),
+  mime: text('mime').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  storageKey: text('storage_key').notNull(),
+  uploaderType: text('uploader_type').notNull(), // exporter | broker
+  uploaderId: text('uploader_id').notNull(), // user id or broker assignment id
+  uploaderName: text('uploader_name').notNull(),
+  sharedWithBroker: boolean('shared_with_broker').notNull().default(false),
+  status: text('status').notNull().default('uploaded'), // uploaded | awaiting_review | reviewed | correction_requested | accepted | superseded
+  statusNote: text('status_note'),
+  statusBy: text('status_by'),
+  statusAt: ts('status_at'),
+  supersededById: text('superseded_by_id'),
+  scanStatus: text('scan_status').notNull().default('not_scanned'),
+  createdAt: created(),
+}, (t) => [index('crdoc_shp_idx').on(t.shipmentId), index('crdoc_group_idx').on(t.groupId)]);
+
+export const brokerAssignments = pgTable('broker_assignments', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  businessName: text('business_name').notNull(),
+  licenceRaw: text('licence_raw').notNull(),
+  licenceNorm: text('licence_norm').notNull(),
+  contactName: text('contact_name').notNull(),
+  email: text('email').notNull(),
+  mobile: text('mobile'),
+  station: text('station'),
+  registryOutcome: text('registry_outcome').notNull(), // matched | adverse | no_match | stale | not_populated
+  registryBrokerId: text('registry_broker_id'),
+  registrySnapshot: jsonb('registry_snapshot').$type<Record<string, unknown>>(),
+  status: text('status').notNull().default('active'), // active | revoked
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  revokedAt: ts('revoked_at'),
+  revokedBy: text('revoked_by'),
+  revokeReason: text('revoke_reason'),
+}, (t) => [index('bassign_shp_idx').on(t.shipmentId), uniqueIndex('bassign_one_active_uq').on(t.shipmentId).where(sql`status = 'active'`)]);
+
+export const brokerInvitations = pgTable('broker_invitations', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => brokerAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  tokenHash: text('token_hash').notNull(),
+  email: text('email').notNull(),
+  role: text('role').notNull().default('customs_broker'),
+  permissions: jsonb('permissions').$type<string[]>().notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  delivery: text('delivery').notNull(), // email_sent | email_failed | dev_outbox | link_copied
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  firstOpenedAt: ts('first_opened_at'),
+  acceptedAt: ts('accepted_at'),
+  revokedAt: ts('revoked_at'),
+  otpHash: text('otp_hash'),
+  otpExpiresAt: ts('otp_expires_at'),
+  otpAttempts: integer('otp_attempts').notNull().default(0),
+  otpSentAt: ts('otp_sent_at'),
+}, (t) => [uniqueIndex('binv_token_uq').on(t.tokenHash), index('binv_assign_idx').on(t.assignmentId)]);
+
+export const brokerSessions = pgTable('broker_sessions', {
+  id: text('id').primaryKey(),
+  invitationId: text('invitation_id').notNull().references(() => brokerInvitations.id),
+  assignmentId: text('assignment_id').notNull().references(() => brokerAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastSeenAt: ts('last_seen_at'),
+  ip: text('ip'),
+  userAgent: text('user_agent'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('bsess_token_uq').on(t.tokenHash)]);
+
+export const customsMilestones = pgTable('customs_milestones', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  type: text('type').notNull(), // doc_review | sb_filing | assessment | examination | leo
+  status: text('status').notNull(),
+  reference: text('reference'),
+  eventDate: text('event_date'),
+  remarks: text('remarks'),
+  evidenceDocId: text('evidence_doc_id'),
+  evidenceException: text('evidence_exception'),
+  source: text('source'), // broker_reported | broker_document
+  updatedByName: text('updated_by_name'),
+  updatedAt: ts('updated_at'),
+  version: integer('version').notNull().default(1),
+}, (t) => [uniqueIndex('cms_shp_type_uq').on(t.shipmentId, t.type)]);
+
+export const customsRequests = pgTable('customs_requests', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  assignmentId: text('assignment_id').notNull().references(() => brokerAssignments.id),
+  kind: text('kind').notNull(), // info_request | customs_query
+  category: text('category').notNull(),
+  title: text('title').notNull(),
+  details: text('details').notNull(),
+  requiredAction: text('required_action'),
+  dateReceived: text('date_received'),
+  responseDeadline: text('response_deadline'),
+  attachmentDocId: text('attachment_doc_id'),
+  status: text('status').notNull().default('open'), // open | responded | broker_reviewing | resolved
+  createdByName: text('created_by_name').notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+  resolvedAt: ts('resolved_at'),
+  resolution: text('resolution'),
+}, (t) => [index('creq_shp_idx').on(t.shipmentId, t.status)]);
+
+export const customsRequestMessages = pgTable('customs_request_messages', {
+  id: text('id').primaryKey(),
+  requestId: text('request_id').notNull().references(() => customsRequests.id),
+  authorType: text('author_type').notNull(), // exporter | broker
+  authorName: text('author_name').notNull(),
+  body: text('body').notNull(),
+  documentId: text('document_id'),
+  createdAt: created(),
+}, (t) => [index('creqmsg_req_idx').on(t.requestId)]);
+
+/** Append-only shipment timeline. A database trigger rejects UPDATE and DELETE (see migration 0001). */
+export const shipmentEvents = pgTable('shipment_events', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  at: created(),
+  actorType: text('actor_type').notNull(), // exporter | broker | system
+  actorId: text('actor_id'),
+  actorName: text('actor_name').notNull(),
+  actorRole: text('actor_role').notNull(),
+  eventType: text('event_type').notNull(),
+  summary: text('summary').notNull(),
+  prevValue: jsonb('prev_value'),
+  newValue: jsonb('new_value'),
+  source: text('source').notNull(), // exporter_entered | broker_reported | broker_document | system
+  documentId: text('document_id'),
+  remarks: text('remarks'),
+  exporterActionRequired: boolean('exporter_action_required').notNull().default(false),
+  brokerActionRequired: boolean('broker_action_required').notNull().default(false),
+}, (t) => [index('sev_shp_idx').on(t.shipmentId, t.at)]);
+
+// ── Customs Broker registry (snapshots of official public notices) ──
+export const registrySources = pgTable('registry_sources', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(), // notice_index_page | notice_document
+  url: text('url').notNull(),
+  title: text('title').notNull(),
+  commissionerate: text('commissionerate').notNull(),
+  publishedDate: text('published_date'),
+  retrievedAt: ts('retrieved_at').notNull(),
+  sha256: text('sha256').notNull(),
+  storageKey: text('storage_key'),
+  importStatus: text('import_status').notNull(), // parsed | partially_parsed | failed
+  reviewStatus: text('review_status').notNull().default('not_reviewed'), // not_reviewed | reviewed
+  notes: text('notes'),
+  createdAt: created(),
+}, (t) => [index('regsrc_url_idx').on(t.url)]);
+
+export const registryBrokers = pgTable('registry_brokers', {
+  id: text('id').primaryKey(),
+  licenceRaw: text('licence_raw').notNull(),
+  licenceNorm: text('licence_norm').notNull(),
+  name: text('name'),
+  commissionerate: text('commissionerate').notNull(),
+  firstSourceId: text('first_source_id').notNull(),
+  lastImportedAt: ts('last_imported_at').notNull(),
+  reviewStatus: text('review_status').notNull().default('auto_extracted'), // auto_extracted | confirmed | rejected
+}, (t) => [uniqueIndex('regbrk_lic_uq').on(t.licenceNorm, t.commissionerate)]);
+
+export const registryEvents = pgTable('registry_events', {
+  id: text('id').primaryKey(),
+  brokerId: text('broker_id'),
+  licenceNorm: text('licence_norm'),
+  brokerNameRaw: text('broker_name_raw'),
+  eventType: text('event_type').notNull(),
+  eventDate: text('event_date'),
+  noticeNo: text('notice_no'),
+  subject: text('subject').notNull(),
+  documentUrl: text('document_url'),
+  indexSourceId: text('index_source_id').notNull(),
+  commissionerate: text('commissionerate').notNull(),
+  reviewStatus: text('review_status').notNull().default('auto_extracted'),
+  extractionNote: text('extraction_note'),
+  createdAt: created(),
+}, (t) => [index('regev_lic_idx').on(t.licenceNorm), uniqueIndex('regev_notice_uq').on(t.commissionerate, t.subject, t.eventDate)]);

@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { api, ApiError, errorMessage } from '@/lib/api';
+import { fmtDateTime } from '@/lib/format';
+import { Button, Field, Input, Notice, Spinner } from '@/components/ui';
+
+const KEY = 'broker-invite-token';
+
+/**
+ * Invitation entry. The token arrives in the URL fragment (#…), which is never sent to a server.
+ * We move it to sessionStorage and clean the address bar immediately, so it does not stay in
+ * browser history. Shipment information is only shown after the one-time email code is verified.
+ */
+function takeToken(): string | null {
+  const fromHash = window.location.hash.replace(/^#/, '').trim();
+  if (fromHash) {
+    sessionStorage.setItem(KEY, fromHash);
+    window.history.replaceState(null, '', '/invite');
+    return fromHash;
+  }
+  return sessionStorage.getItem(KEY);
+}
+
+export function BrokerInvite() {
+  const [token] = useState(takeToken);
+  const nav = useNavigate();
+  const [code, setCode] = useState('');
+  const [sent, setSent] = useState<{ sentTo: string; note: string | null } | null>(null);
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(null, '', '/invite');
+  }, []);
+  const open = useQuery({
+    queryKey: ['invite-open'],
+    queryFn: () => api<{ sentTo: string; expiresAt: string; emailMode: string }>('/broker-access/open', { body: { token }, anonymous: true }),
+    enabled: !!token,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const send = useMutation({
+    mutationFn: () => api<{ sentTo: string; note: string | null }>('/broker-access/send-code', { body: { token }, anonymous: true }),
+    onSuccess: (r) => setSent(r),
+  });
+  const verify = useMutation({
+    mutationFn: () => api('/broker-access/verify', { body: { token, code: code.trim() }, anonymous: true }),
+    onSuccess: () => {
+      sessionStorage.removeItem(KEY);
+      nav('/broker', { replace: true });
+    },
+  });
+
+  return (
+    <div className="flex min-h-full flex-col items-center bg-slate-50 px-4 py-10">
+      <div className="mb-6 flex items-center gap-2 font-semibold text-slate-900">
+        <span className="grid size-8 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
+        Customs Broker workspace
+      </div>
+      <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-5">
+        {!token && (
+          <Notice tone="warning" title="Invitation link needed">
+            Open the complete link from the invitation email you received from the exporter. If you were signed in before, your session may have ended – open the invitation link again.
+          </Notice>
+        )}
+        {token && open.isLoading && <Spinner label="Checking your invitation…" />}
+        {token && open.isError && (
+          <Notice tone="danger" title={open.error instanceof ApiError && open.error.status === 410 ? 'This invitation can no longer be used' : 'Invitation not valid'}>
+            {errorMessage(open.error)}
+          </Notice>
+        )}
+        {open.data && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="text-lg font-semibold text-slate-900">You have been invited to a shipment</h1>
+              <p className="mt-1 text-sm text-slate-600">
+                To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>. The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
+              </p>
+            </div>
+            {!sent ? (
+              <>
+                {send.isError && <Notice tone="danger">{errorMessage(send.error)}</Notice>}
+                <Button className="w-full" onClick={() => send.mutate()} loading={send.isPending}>
+                  Email me a one-time code
+                </Button>
+              </>
+            ) : (
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  verify.mutate();
+                }}
+              >
+                <Notice tone={sent.note ? 'warning' : 'success'}>
+                  {sent.note ?? `A 6-digit code was sent to ${sent.sentTo}. It is valid for 10 minutes.`}
+                  {sent.note && (
+                    <>
+                      {' '}
+                      <a href="/dev-outbox" target="_blank" rel="noreferrer" className="underline">
+                        Open the development outbox
+                      </a>
+                    </>
+                  )}
+                </Notice>
+                {verify.isError && <Notice tone="danger">{errorMessage(verify.error)}</Notice>}
+                <Field label="One-time code">
+                  {(id) => <Input id={id} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="6 digits" required className="text-center text-lg tracking-widest" />}
+                </Field>
+                <Button type="submit" className="w-full" loading={verify.isPending} disabled={code.length !== 6}>
+                  Open workspace
+                </Button>
+                <Button variant="ghost" className="w-full" onClick={() => send.mutate()} loading={send.isPending}>
+                  Send a new code
+                </Button>
+                {send.isError && <Notice tone="danger">{errorMessage(send.error)}</Notice>}
+              </form>
+            )}
+            <p className="text-xs text-slate-500">
+              This workspace gives access to one shipment only. It does not replace the client authorisation you are required to obtain under the Customs Brokers Licensing Regulations.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

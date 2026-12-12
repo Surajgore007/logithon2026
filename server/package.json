@@ -1,31 +1,58 @@
 {
-  "name": "@logiconnect/server",
-  "version": "1.0.0",
+  "name": "@softlink/server",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/main.ts",
     "start": "tsx src/main.ts",
-    "seed": "tsx src/db/seed-cli.ts",
-    "smoke": "tsx src/scripts/smoke.ts",
-    "typecheck": "tsc --noEmit"
+    "seed": "tsx src/scripts/seed-cli.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/scripts/migrate-cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "registry:import": "tsx src/scripts/registry-import.ts"
   },
   "dependencies": {
-    "bcryptjs": "^3.0.2",
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "@softlink/shared": "*",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
+    "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
+    "file-type": "^22.3.0",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.2",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "qrcode": "^1.5.4",
     "socket.io": "^4.8.1",
     "tsx": "^4.20.3",
-    "zod": "^3.25.76"
+    "unpdf": "^3.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/cookie-parser": "^1.4.8",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.0.0",
     "@types/node": "^24.0.0",
-    "typescript": "^5.8.3"
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.15.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/supertest": "^6.0.3",
+    "drizzle-kit": "^0.31.11",
+    "pino-pretty": "^13.0.0",
+    "supertest": "^7.3.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

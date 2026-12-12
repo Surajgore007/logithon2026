@@ -1,269 +1,289 @@
-import { all, get, insert, newId, now, run, tx, updateById, type Row } from '../../db';
-import { badRequest, forbidden, notFound } from '../../lib/errors';
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { OPEN_TASK, TaskStatus, roleLabel, type TaskStatus as TStatus } from '@softlink/shared';
+import { db, tx } from '../../db/client';
+import { milestones, promises, shipmentParties, shipments, taskDependencies, tasks } from '../../db/schema';
 import type { Actor } from '../../lib/actor';
-import { publish } from '../../lib/events';
-import { requireShipmentOwner, shipmentAccess, shipmentOrgIds } from '../shipments/access';
-import { updateMilestone } from '../shipments/service';
-import { ensureShipmentConversation } from '../messages/service';
-import { categoryLabel, OPEN_TASK_STATUSES, type TaskPriority, type TaskStatus } from '../../../../shared/constants';
+import { badRequest, conflict, forbidden, notFound, staleVersion } from '../../lib/errors';
+import { newId } from '../../lib/ids';
+import { publish } from '../../platform/events';
+import { getAccess, requireActive } from '../shipments/access';
+import { orgNames } from '../shipments/repository';
+import { settlePromisesForTask, updateMilestone } from '../shipments/milestones';
 
-export interface TaskInput {
-  title: string;
-  description?: string | null;
-  category?: string | null;
-  assignee_org_id: string;
-  milestone_code?: string | null;
-  priority?: TaskPriority;
-  due_at?: string | null;
-}
+type TaskRow = typeof tasks.$inferSelect;
 
-const withNames = (where: string) =>
-  `SELECT t.*, o.name AS assignee_name, s.ref AS shipment_ref, s.title AS shipment_title, s.exporter_org_id,
-          e.name AS exporter_name
-     FROM tasks t JOIN shipments s ON s.id = t.shipment_id
-     LEFT JOIN organizations o ON o.id = t.assignee_org_id
-     LEFT JOIN organizations e ON e.id = s.exporter_org_id
-    WHERE ${where}`;
-
-export function getTask(id: string) {
-  const t = get(withNames('t.id = ?'), id);
-  if (!t) throw notFound('Task');
-  return t;
-}
-
-/** Internal: create a task without permission checks (used by quote award automation). */
-export function insertTask(actor: Actor, shipmentId: string, input: TaskInput) {
-  const id = newId('tsk');
-  const ts = now();
-  insert('tasks', {
-    id,
-    shipment_id: shipmentId,
-    title: input.title,
-    description: input.description ?? null,
-    category: input.category ?? null,
-    assignee_org_id: input.assignee_org_id,
-    milestone_code: input.milestone_code ?? null,
-    priority: input.priority ?? 'normal',
-    due_at: input.due_at ?? null,
-    status: 'assigned',
-    created_by_org: actor.orgId,
-    created_by_label: actor.label,
-    created_at: ts,
-    updated_at: ts,
-  });
-  return id;
-}
-
-function announceAssigned(actor: Actor, shipment: Row, taskId: string) {
-  const t = getTask(taskId);
-  publish({
-    type: 'task.assigned',
-    actor,
-    shipmentId: shipment.id,
-    summary: `Task "${t.title}" assigned to ${t.assignee_name}`,
-    audienceOrgIds: shipmentOrgIds(shipment.id),
-    notify: {
-      orgIds: [t.assignee_org_id],
-      title: `New task on ${shipment.ref}: ${t.title}`,
-      body: t.due_at ? `Due ${new Date(t.due_at).toLocaleDateString('en-IN')}. Please acknowledge.` : 'Please acknowledge.',
-      link: `/shipments/${shipment.id}?tab=tasks`,
-      severity: t.priority === 'urgent' ? 'warning' : 'info',
-    },
-    data: { task_id: t.id, ref: shipment.ref, title: t.title, assignee_org_id: t.assignee_org_id, due_at: t.due_at, milestone_code: t.milestone_code },
-  });
-}
-
-export function createTask(actor: Actor, shipmentIdOrRef: string, input: TaskInput) {
-  const { shipment } = requireShipmentOwner(shipmentIdOrRef, actor);
-  const assignee = get<{ id: string; type: string }>('SELECT id, type FROM organizations WHERE id = ?', input.assignee_org_id);
-  if (!assignee) throw notFound('Assignee organisation');
-  if (input.milestone_code && !get('SELECT 1 FROM milestones WHERE shipment_id = ? AND code = ?', shipment.id, input.milestone_code)) {
-    throw badRequest('Unknown milestone for this shipment');
-  }
-  const id = tx(() => {
-    // Assigning work makes the provider a party of the shipment, so it can see the workspace.
-    if (assignee.type === 'provider') {
-      run(
-        'INSERT OR IGNORE INTO shipment_parties (shipment_id, org_id, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
-        shipment.id,
-        assignee.id,
-        input.category ?? 'freight_forwarder',
-        actor.label,
-        now(),
-      );
-      ensureShipmentConversation(shipment.id);
+export async function createTask(
+  actor: Actor,
+  shipmentId: string,
+  input: { title: string; description?: string | null; assigneeOrgId: string; dueAt?: string | null; milestoneId?: string | null; dependsOn: string[]; priority: string },
+) {
+  return tx(async () => {
+    const a = await getAccess(actor, shipmentId);
+    requireActive(a);
+    if (['cancelled', 'closed', 'delivered'].includes(a.shipment.status)) throw conflict(`This shipment is ${a.shipment.status}`);
+    if (!a.isExporter && input.assigneeOrgId !== actor.orgId) throw forbidden('Partners can add tasks for themselves; ask the exporter to assign work to others');
+    const [party] = await db()
+      .select()
+      .from(shipmentParties)
+      .where(and(eq(shipmentParties.shipmentId, shipmentId), eq(shipmentParties.orgId, input.assigneeOrgId), eq(shipmentParties.status, 'active')));
+    if (!party) throw badRequest('You can only assign work to a partner who has joined this shipment');
+    if (input.milestoneId) {
+      const [m] = await db().select().from(milestones).where(and(eq(milestones.id, input.milestoneId), eq(milestones.shipmentId, shipmentId)));
+      if (!m) throw badRequest('That step is not part of this shipment');
     }
-    return insertTask(actor, shipment.id, input);
-  });
-  announceAssigned(actor, shipment, id);
-  return getTask(id);
-}
-
-export interface TaskFilters {
-  scope?: 'assigned_to_me' | 'created_by_me' | 'all';
-  status?: string;
-  shipmentId?: string;
-}
-
-export function listTasks(actor: Actor, f: TaskFilters = {}) {
-  const where: string[] = [];
-  const params: unknown[] = [];
-  if (f.scope === 'assigned_to_me') {
-    where.push('t.assignee_org_id = ?');
-    params.push(actor.orgId);
-  } else if (f.scope === 'created_by_me') {
-    where.push('s.exporter_org_id = ?');
-    params.push(actor.orgId);
-  } else if (!actor.isAdmin) {
-    where.push('(t.assignee_org_id = ? OR s.exporter_org_id = ?)');
-    params.push(actor.orgId, actor.orgId);
-  }
-  if (f.status === 'open') where.push(`t.status IN ('assigned','acknowledged','in_progress','blocked')`);
-  else if (f.status === 'overdue') {
-    where.push(`t.status IN ('assigned','acknowledged','in_progress','blocked') AND t.due_at < ?`);
-    params.push(now());
-  } else if (f.status) {
-    where.push('t.status = ?');
-    params.push(f.status);
-  }
-  if (f.shipmentId) {
-    where.push('t.shipment_id = ?');
-    params.push(f.shipmentId);
-  }
-  return all(
-    `${withNames(where.length ? where.join(' AND ') : '1=1')}
-     ORDER BY CASE t.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'acknowledged' THEN 2 WHEN 'in_progress' THEN 3 ELSE 4 END,
-              COALESCE(t.due_at, '9999') LIMIT 500`,
-    ...params,
-  );
-}
-
-export interface TaskPatch {
-  status?: TaskStatus;
-  blocked_reason?: string | null;
-  title?: string;
-  description?: string | null;
-  priority?: TaskPriority;
-  due_at?: string | null;
-  assignee_org_id?: string;
-  note?: string | null;
-}
-
-const ASSIGNEE_TRANSITIONS: Record<string, TaskStatus[]> = {
-  assigned: ['acknowledged', 'in_progress', 'blocked', 'completed'],
-  acknowledged: ['in_progress', 'blocked', 'completed'],
-  in_progress: ['blocked', 'completed'],
-  blocked: ['in_progress', 'completed'],
-  completed: ['in_progress'],
-  cancelled: [],
-};
-
-export function updateTask(actor: Actor, taskId: string, patch: TaskPatch) {
-  const t = getTask(taskId);
-  const access = shipmentAccess(t.shipment_id, actor);
-  const isAssignee = t.assignee_org_id === actor.orgId;
-  const isOwner = access.isOwner || actor.isAdmin;
-  if (!isOwner && !isAssignee) throw forbidden('Only the exporter or the assigned partner can update this task');
-
-  const ownerOnly = ['title', 'description', 'priority', 'due_at', 'assignee_org_id'] as const;
-  if (!isOwner && ownerOnly.some((k) => patch[k] !== undefined)) throw forbidden('Only the exporter can edit task details');
-  if (patch.status && !isOwner && !ASSIGNEE_TRANSITIONS[t.status]?.includes(patch.status)) {
-    throw badRequest(`Cannot move a task from ${t.status} to ${patch.status}`);
-  }
-  if (patch.status === 'blocked' && !patch.blocked_reason) throw badRequest('Please give a reason when marking a task as blocked');
-
-  const ts = now();
-  const values: Row = {
-    title: patch.title,
-    description: patch.description,
-    priority: patch.priority,
-    due_at: patch.due_at,
-    assignee_org_id: patch.assignee_org_id,
-    status: patch.status,
-    blocked_reason: patch.status === 'blocked' ? patch.blocked_reason : patch.status ? null : undefined,
-    updated_at: ts,
-  };
-  if (patch.status === 'acknowledged' || (patch.status && !t.acknowledged_at && patch.status !== 'cancelled')) values.acknowledged_at = t.acknowledged_at ?? ts;
-  if (patch.status === 'completed') values.completed_at = ts;
-  if (patch.status && patch.status !== 'completed') values.completed_at = null;
-  updateById('tasks', taskId, values);
-
-  // Completing a task tied to a milestone completes the milestone (with the assignee as author).
-  if (patch.status === 'completed' && t.milestone_code) {
-    const m = get<{ status: string }>('SELECT status FROM milestones WHERE shipment_id = ? AND code = ?', t.shipment_id, t.milestone_code);
-    if (m && m.status !== 'done') updateMilestone(actor, t.shipment_id, t.milestone_code, { status: 'done', note: patch.note ?? null });
-  }
-
-  const updated = getTask(taskId);
-  const orgs = shipmentOrgIds(t.shipment_id);
-  const other = isAssignee ? [t.exporter_org_id] : [t.assignee_org_id];
-  if (patch.assignee_org_id && patch.assignee_org_id !== t.assignee_org_id) other.push(patch.assignee_org_id);
-  const statusText = patch.status ? patch.status.replace('_', ' ') : 'updated';
-  publish({
-    type: 'task.updated',
-    actor,
-    shipmentId: t.shipment_id,
-    summary: `Task "${t.title}" ${statusText}${patch.status === 'blocked' ? `: ${patch.blocked_reason}` : ''}${patch.note ? ` - ${patch.note}` : ''}`,
-    audienceOrgIds: orgs,
-    notify: patch.status
-      ? {
-          orgIds: other,
-          title: `${t.shipment_ref}: "${t.title}" ${statusText}`,
-          body: patch.status === 'blocked' ? `Blocked: ${patch.blocked_reason}` : `By ${actor.label}`,
-          link: `/shipments/${t.shipment_id}?tab=tasks`,
-          severity: patch.status === 'blocked' ? 'critical' : patch.status === 'completed' ? 'success' : 'info',
-        }
-      : undefined,
-    data: { task_id: taskId, ref: t.shipment_ref, status: updated.status, previous_status: t.status, assignee_org_id: updated.assignee_org_id },
-  });
-  return updated;
-}
-
-/** Auto-generate tasks for a newly appointed provider from the milestones it owns. */
-export function generateTasksForParty(actor: Actor, shipmentId: string, providerOrgId: string, category: string) {
-  const ms = all<{ code: string; label: string; planned_at: string | null; status: string }>(
-    `SELECT code, label, planned_at, status FROM milestones WHERE shipment_id = ? AND owner_role = ? AND status NOT IN ('done','skipped') ORDER BY seq`,
-    shipmentId,
-    category,
-  );
-  const ids: string[] = [];
-  for (const m of ms) {
-    const exists = get(
-      `SELECT 1 FROM tasks WHERE shipment_id = ? AND milestone_code = ? AND status IN ('assigned','acknowledged','in_progress','blocked')`,
+    const deps = input.dependsOn.length ? await db().select().from(tasks).where(and(inArray(tasks.id, input.dependsOn), eq(tasks.shipmentId, shipmentId))) : [];
+    if (deps.length !== input.dependsOn.length) throw badRequest('A task can only depend on other tasks of the same shipment');
+    const id = newId('tsk');
+    const [t] = await db()
+      .insert(tasks)
+      .values({
+        id,
+        shipmentId,
+        milestoneId: input.milestoneId ?? null,
+        title: input.title,
+        description: input.description ?? null,
+        assigneeOrgId: input.assigneeOrgId,
+        assigneeRole: party.role,
+        priority: input.priority,
+        dueAt: input.dueAt ? new Date(input.dueAt) : null,
+        createdBy: actor.userId ?? 'system',
+        createdByOrgId: actor.orgId ?? a.shipment.exporterOrgId,
+        // tasks you create for yourself are accepted already
+        status: input.assigneeOrgId === actor.orgId ? 'accepted' : 'assigned',
+        acceptedAt: input.assigneeOrgId === actor.orgId ? new Date() : null,
+      })
+      .returning();
+    if (deps.length) await db().insert(taskDependencies).values(deps.map((d) => ({ taskId: id, dependsOnTaskId: d.id })));
+    await publish({
+      type: 'task.assigned',
+      actor,
+      entity: 'task',
+      entityId: id,
       shipmentId,
-      m.code,
-    );
-    if (exists) continue;
-    ids.push(
-      insertTask(actor, shipmentId, {
-        title: m.label,
-        description: `Complete "${m.label}" and update the milestone. Upload any supporting documents.`,
-        category,
-        assignee_org_id: providerOrgId,
-        milestone_code: m.code,
-        due_at: m.planned_at,
-      }),
-    );
-  }
-  return ids;
-}
-
-export function announceGeneratedTasks(actor: Actor, shipment: Row, providerOrgId: string, category: string, count: number) {
-  if (!count) return;
-  publish({
-    type: 'task.assigned',
-    actor,
-    shipmentId: shipment.id,
-    summary: `${count} ${categoryLabel(category)} task${count > 1 ? 's' : ''} assigned automatically`,
-    audienceOrgIds: shipmentOrgIds(shipment.id),
-    notify: {
-      orgIds: [providerOrgId],
-      title: `${count} new task${count > 1 ? 's' : ''} on ${shipment.ref}`,
-      body: 'Please review and acknowledge your assigned activities.',
-      link: `/shipments/${shipment.id}?tab=tasks`,
-    },
-    data: { ref: shipment.ref, assignee_org_id: providerOrgId, count },
+      summary: `Assigned "${input.title}" to the ${roleLabel(party.role)}`,
+      data: { ref: a.shipment.ref, title: input.title, dueAt: input.dueAt ?? null },
+      orgIds: [input.assigneeOrgId],
+      notify: [{ orgIds: [input.assigneeOrgId], type: 'task', title: `New task on ${a.shipment.ref}: ${input.title}`, body: 'Please accept or decline it.', link: `/tasks?task=${id}` }],
+    });
+    return t!;
   });
 }
 
-export const isOpen = (status: string) => OPEN_TASK_STATUSES.includes(status as TaskStatus);
+/** Creates one task per milestone the role owns (seller-side steps). Dependencies mirror milestone prerequisites. */
+export async function generateTasksForParty(actor: Actor, shipmentId: string, orgId: string, role: string) {
+  const ms = await db().select().from(milestones).where(eq(milestones.shipmentId, shipmentId)).orderBy(asc(milestones.seq));
+  const mine = ms.filter((m) => m.ownerRole === role && !['done', 'skipped'].includes(m.status));
+  if (!mine.length) return [];
+  const existing = await db().select().from(tasks).where(and(eq(tasks.shipmentId, shipmentId), inArray(tasks.status, OPEN_TASK)));
+  const [s] = await db().select().from(shipments).where(eq(shipments.id, shipmentId));
+  const created: TaskRow[] = [];
+  for (const m of mine) {
+    if (existing.some((t) => t.milestoneId === m.id && t.assigneeOrgId === orgId)) continue;
+    const [t] = await db()
+      .insert(tasks)
+      .values({
+        id: newId('tsk'),
+        shipmentId,
+        milestoneId: m.id,
+        title: m.label,
+        description: m.responsibility === 'buyer' ? 'Buyer-side step – update it for visibility if you handle it.' : null,
+        assigneeOrgId: orgId,
+        assigneeRole: role,
+        dueAt: m.plannedAt,
+        createdBy: actor.userId ?? 'system',
+        createdByOrgId: s!.exporterOrgId,
+      })
+      .returning();
+    created.push(t!);
+  }
+  // dependencies: task for milestone X depends on open tasks for X's prerequisite milestones
+  const all = await db().select().from(tasks).where(and(eq(tasks.shipmentId, shipmentId), inArray(tasks.status, OPEN_TASK)));
+  for (const t of created) {
+    const m = ms.find((x) => x.id === t.milestoneId)!;
+    const prereqIds = ms.filter((x) => m.after.includes(x.code)).map((x) => x.id);
+    const depTasks = all.filter((x) => x.milestoneId && prereqIds.includes(x.milestoneId) && x.id !== t.id);
+    if (depTasks.length) await db().insert(taskDependencies).values(depTasks.map((d) => ({ taskId: t.id, dependsOnTaskId: d.id }))).onConflictDoNothing();
+  }
+  // and later tasks of other partners that depend on these milestones
+  for (const other of all.filter((x) => !created.some((c) => c.id === x.id) && x.milestoneId)) {
+    const om = ms.find((x) => x.id === other.milestoneId);
+    if (!om) continue;
+    const prereqTaskIds = created.filter((c) => om.after.includes(ms.find((x) => x.id === c.milestoneId)?.code ?? '')).map((c) => c.id);
+    if (prereqTaskIds.length) await db().insert(taskDependencies).values(prereqTaskIds.map((d) => ({ taskId: other.id, dependsOnTaskId: d }))).onConflictDoNothing();
+  }
+  return created;
+}
+
+async function withDetails(rows: TaskRow[]) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const deps = await db().select().from(taskDependencies).where(or(inArray(taskDependencies.taskId, ids), inArray(taskDependencies.dependsOnTaskId, ids)));
+  const depIds = [...new Set(deps.map((d) => d.dependsOnTaskId))];
+  const depTasks = depIds.length ? await db().select({ id: tasks.id, title: tasks.title, status: tasks.status, assigneeOrgId: tasks.assigneeOrgId }).from(tasks).where(inArray(tasks.id, depIds)) : [];
+  const shipIds = [...new Set(rows.map((r) => r.shipmentId))];
+  const ships = await db().select({ id: shipments.id, ref: shipments.ref, title: shipments.title }).from(shipments).where(inArray(shipments.id, shipIds));
+  const names = await orgNames([...rows.map((r) => r.assigneeOrgId), ...depTasks.map((d) => d.assigneeOrgId)]);
+  return rows.map((t) => {
+    const dependsOn = deps.filter((d) => d.taskId === t.id).map((d) => depTasks.find((x) => x.id === d.dependsOnTaskId)!).filter(Boolean);
+    const waitingOn = dependsOn.filter((d) => d.status !== 'done' && d.status !== 'cancelled');
+    return {
+      ...t,
+      assigneeOrgName: names.get(t.assigneeOrgId) ?? null,
+      shipment: ships.find((s) => s.id === t.shipmentId) ?? null,
+      dependsOn: dependsOn.map((d) => ({ ...d, assigneeOrgName: names.get(d.assigneeOrgId) ?? null })),
+      waitingOn: waitingOn.map((d) => d.id),
+      nextStatuses: TaskStatus.next(t.status as TStatus),
+      overdue: !!t.dueAt && t.dueAt.getTime() < Date.now() && OPEN_TASK.includes(t.status as TStatus),
+    };
+  });
+}
+
+export async function listShipmentTasks(actor: Actor, shipmentId: string) {
+  await getAccess(actor, shipmentId);
+  const rows = await db().select().from(tasks).where(eq(tasks.shipmentId, shipmentId)).orderBy(asc(tasks.dueAt), asc(tasks.createdAt));
+  return withDetails(rows);
+}
+
+export async function listMyTasks(actor: Actor, opts: { status?: 'open' | 'done' | 'all' } = {}) {
+  if (!actor.orgId) return [];
+  const statusCond = opts.status === 'done' ? inArray(tasks.status, ['done', 'cancelled', 'declined']) : opts.status === 'all' ? undefined : inArray(tasks.status, OPEN_TASK);
+  // tasks on shipments where my org is no longer active are not shown (access revoked)
+  const activeShipIds = (await db().select({ id: shipmentParties.shipmentId }).from(shipmentParties).where(and(eq(shipmentParties.orgId, actor.orgId), eq(shipmentParties.status, 'active')))).map((r) => r.id);
+  if (!activeShipIds.length) return [];
+  const rows = await db()
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.assigneeOrgId, actor.orgId), inArray(tasks.shipmentId, activeShipIds), statusCond))
+    .orderBy(asc(tasks.dueAt), desc(tasks.createdAt))
+    .limit(300);
+  return withDetails(rows);
+}
+
+export interface TaskTransition {
+  to: TStatus;
+  reason?: string | null;
+  version?: number;
+  blockedOnType?: string | null;
+  blockedOnId?: string | null;
+}
+
+export async function transitionTask(actor: Actor, taskId: string, input: TaskTransition) {
+  return tx(async () => {
+    const [t] = await db().select().from(tasks).where(eq(tasks.id, taskId)).for('update');
+    if (!t) throw notFound('Task');
+    const a = await getAccess(actor, t.shipmentId);
+    if (actor.guest) {
+      if (actor.guest.kind !== 'task' || actor.guest.targetId !== t.id) throw notFound('Task');
+    } else requireActive(a);
+    if (input.version != null && input.version !== t.version) throw staleVersion('This task');
+    if (t.status === input.to) return t; // double click
+    TaskStatus.assert(t.status as TStatus, input.to);
+    const isAssignee = actor.orgId === t.assigneeOrgId || !!actor.guest;
+    const isOwner = a.isExporter || actor.orgId === t.createdByOrgId;
+    const assigneeMoves: TStatus[] = ['accepted', 'declined', 'in_progress', 'blocked', 'done'];
+    if (assigneeMoves.includes(input.to) && !isAssignee && !(a.isExporter && input.to === 'done')) throw forbidden('Only the assigned partner can do that');
+    if ((input.to === 'cancelled' || input.to === 'assigned') && !isOwner) throw forbidden('Only the person who assigned this task can do that');
+    if ((input.to === 'declined' || input.to === 'blocked') && !input.reason) throw badRequest(input.to === 'declined' ? 'Say why you are declining' : 'Say what is blocking you');
+
+    if (input.to === 'in_progress' || input.to === 'done') {
+      const deps = await db().select({ id: tasks.id, title: tasks.title, status: tasks.status }).from(taskDependencies).innerJoin(tasks, eq(tasks.id, taskDependencies.dependsOnTaskId)).where(eq(taskDependencies.taskId, t.id));
+      const open = deps.filter((d) => d.status !== 'done' && d.status !== 'cancelled');
+      if (open.length) throw conflict(`Waiting for: ${open.map((d) => `"${d.title}"`).join(', ')}`, { waitingOn: open.map((d) => d.id) });
+    }
+
+    const now = new Date();
+    const values: Partial<TaskRow> = { status: input.to, lastActivityAt: now, version: t.version + 1 };
+    if (input.to === 'accepted') values.acceptedAt = now;
+    if (input.to === 'in_progress') values.startedAt = t.startedAt ?? now;
+    if (input.to === 'done') values.completedAt = now;
+    if (input.to === 'declined') values.declineReason = input.reason ?? null;
+    if (input.to === 'blocked') {
+      values.blockedReason = input.reason ?? null;
+      values.blockedOnType = input.blockedOnType ?? null;
+      values.blockedOnId = input.blockedOnId ?? null;
+    }
+    if (input.to === 'in_progress' && t.status === 'blocked') {
+      values.blockedReason = null;
+      values.blockedOnType = null;
+      values.blockedOnId = null;
+    }
+
+    // Completing a task linked to a milestone completes the milestone in the same transaction.
+    if (input.to === 'done' && t.milestoneId) {
+      const [m] = await db().select().from(milestones).where(eq(milestones.id, t.milestoneId));
+      if (m && m.status !== 'done' && m.status !== 'skipped') {
+        await db().update(tasks).set(values).where(eq(tasks.id, t.id));
+        // the assignment itself authorises the step; prerequisites are still enforced
+        await updateMilestone({ ...actor, kind: 'system' }, m.id, { status: 'done' });
+      }
+    }
+    await db().update(tasks).set(values).where(eq(tasks.id, t.id));
+
+    if (input.to === 'accepted' && t.dueAt) {
+      await db().insert(promises).values({
+        id: newId('prm'),
+        shipmentId: t.shipmentId,
+        orgId: t.assigneeOrgId,
+        userId: actor.userId,
+        taskId: t.id,
+        milestoneId: t.milestoneId,
+        statement: `${t.title}`,
+        dueAt: t.dueAt,
+        source: 'task_accept',
+      });
+    }
+    if (input.to === 'done') await settlePromisesForTask(t.id, now);
+    if (input.to === 'cancelled' || input.to === 'declined') {
+      await db().update(promises).set({ status: 'cancelled', resolvedAt: now }).where(and(eq(promises.taskId, t.id), eq(promises.status, 'open')));
+    }
+
+    const s = a.shipment;
+    const verb: Record<string, string> = { accepted: 'accepted', declined: 'declined', in_progress: 'started', blocked: 'is blocked on', done: 'completed', cancelled: 'cancelled', assigned: 're-assigned' };
+    const toCreator = input.to !== 'assigned' && input.to !== 'cancelled';
+    await publish({
+      type: 'task.updated',
+      actor,
+      entity: 'task',
+      entityId: t.id,
+      shipmentId: s.id,
+      summary: `${verb[input.to]} "${t.title}"${input.reason ? ` – ${input.reason}` : ''}`,
+      data: { ref: s.ref, title: t.title, from: t.status, to: input.to },
+      orgIds: [t.assigneeOrgId, t.createdByOrgId],
+      notify: [
+        {
+          orgIds: (toCreator ? [t.createdByOrgId, s.exporterOrgId] : [t.assigneeOrgId]).filter((o) => o !== actor.orgId),
+          type: 'task',
+          title: `${actor.kind === 'guest' ? actor.guest?.label ?? 'Driver' : actor.orgName} ${verb[input.to]} "${t.title}" (${s.ref})`,
+          body: input.reason ?? undefined,
+          link: `/shipments/${s.id}?tab=tasks`,
+          severity: input.to === 'declined' || input.to === 'blocked' ? 'warning' : 'info',
+        },
+      ],
+    });
+    return (await db().select().from(tasks).where(eq(tasks.id, t.id)))[0]!;
+  });
+}
+
+export async function reassignTask(actor: Actor, taskId: string, assigneeOrgId: string) {
+  return tx(async () => {
+    const [t] = await db().select().from(tasks).where(eq(tasks.id, taskId)).for('update');
+    if (!t) throw notFound('Task');
+    const a = await getAccess(actor, t.shipmentId);
+    if (!a.isExporter && actor.orgId !== t.createdByOrgId) throw forbidden('Only the person who assigned this task can re-assign it');
+    TaskStatus.assert(t.status as TStatus, 'assigned');
+    const [party] = await db().select().from(shipmentParties).where(and(eq(shipmentParties.shipmentId, t.shipmentId), eq(shipmentParties.orgId, assigneeOrgId), eq(shipmentParties.status, 'active')));
+    if (!party) throw badRequest('Choose a partner who is on this shipment');
+    await db().update(tasks).set({ status: 'assigned', assigneeOrgId, assigneeRole: party.role, declineReason: null, version: t.version + 1, lastActivityAt: new Date() }).where(eq(tasks.id, t.id));
+    await publish({
+      type: 'task.assigned',
+      actor,
+      entity: 'task',
+      entityId: t.id,
+      shipmentId: t.shipmentId,
+      summary: `Re-assigned "${t.title}"`,
+      orgIds: [assigneeOrgId],
+      notify: [{ orgIds: [assigneeOrgId], type: 'task', title: `New task: ${t.title}`, link: `/tasks?task=${t.id}` }],
+    });
+    return { ok: true };
+  });
+}

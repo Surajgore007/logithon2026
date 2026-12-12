@@ -1,121 +1,51 @@
 import { Router } from 'express';
-import fs from 'node:fs';
 import { z } from 'zod';
-import { actorOf, requireAuth } from '../../lib/auth';
-import { jsonArray, param, parse, q, requireFile, upload } from '../../lib/http';
 import {
-  addMilestone,
-  addParty,
-  createShipment,
-  getShipmentDetail,
-  listActivity,
-  listShipments,
-  removeParty,
-  reviewProvider,
-  updateMilestone,
-  updateShipment,
-} from './service';
-import { createTask, listTasks, updateTask } from '../tasks/service';
-import {
-  addDocument,
-  documentFilePath,
-  documentVersions,
-  getVisibleDocument,
-  listDocuments,
-  reviewDocument,
-  updateSharing,
-} from '../documents/service';
-import { createGuestLink, listGuestLinks, revokeGuestLink } from '../integrations/guest.service';
-import {
-  documentMetaSchema,
-  milestoneCreateSchema,
-  milestonePatchSchema,
-  partySchema,
-  reviewSchema,
-  shipmentPatchSchema,
-  shipmentSchema,
-  taskPatchSchema,
-  taskSchema,
-} from './schemas';
+  addPartySchema, cutoffPatchSchema, milestoneUpdateSchema, partyPermissionsSchema, removePartySchema, replacePartySchema,
+  respondPartySchema, reviewSchema, shipmentCreateSchema, shipmentPatchSchema, taskCreateSchema,
+} from '@softlink/shared';
+import { actor, param, parse, q } from '../../lib/http';
+import * as shipments from './service';
+import { updateMilestone } from './milestones';
+import { updateCutoff } from './cutoffs';
+import * as parties from './parties';
+import * as tasks from '../tasks/service';
+import { rateProvider, shipmentRatings } from '../organizations/service';
 
 export const shipmentsRouter = Router();
-shipmentsRouter.use(requireAuth);
 
-// ----- shipments -----
-shipmentsRouter.get('/shipments', (req, res) => {
-  res.json(listShipments(actorOf(req), { status: q(req, 'status'), q: q(req, 'q'), role: q(req, 'role') as 'owner' | 'partner' | undefined }));
+shipmentsRouter.get('/shipments', async (req, res) => {
+  res.json(await shipments.listShipments(actor(req), { status: q(req, 'status'), q: q(req, 'q'), scope: q(req, 'scope') as never }));
 });
-shipmentsRouter.post('/shipments', (req, res) => res.status(201).json(createShipment(actorOf(req), parse(shipmentSchema, req.body))));
-shipmentsRouter.get('/shipments/:id', (req, res) => res.json(getShipmentDetail(actorOf(req), param(req, 'id'))));
-shipmentsRouter.patch('/shipments/:id', (req, res) => res.json(updateShipment(actorOf(req), param(req, 'id'), parse(shipmentPatchSchema, req.body))));
-shipmentsRouter.get('/shipments/:id/activity', (req, res) => res.json(listActivity(actorOf(req), param(req, 'id'))));
+shipmentsRouter.post('/shipments', async (req, res) => {
+  res.status(201).json(await shipments.createShipment(actor(req), parse(shipmentCreateSchema, req.body)));
+});
+shipmentsRouter.get('/shipments/:id', async (req, res) => res.json(await shipments.getShipmentDetail(actor(req), param(req, 'id'))));
+shipmentsRouter.patch('/shipments/:id', async (req, res) => res.json(await shipments.patchShipment(actor(req), param(req, 'id'), parse(shipmentPatchSchema, req.body))));
+shipmentsRouter.get('/shipments/:id/history', async (req, res) => res.json(await shipments.shipmentHistoryList(actor(req), param(req, 'id'))));
+shipmentsRouter.post('/shipments/:id/cancel', async (req, res) => {
+  const { reason } = parse(z.object({ reason: z.string().trim().min(3, 'Give a reason').max(500) }), req.body);
+  res.json(await shipments.cancelShipment(actor(req), param(req, 'id'), reason));
+});
+shipmentsRouter.post('/shipments/:id/close', async (req, res) => res.json(await shipments.closeShipment(actor(req), param(req, 'id'))));
 
-// ----- parties -----
-shipmentsRouter.post('/shipments/:id/parties', (req, res) => {
-  const body = parse(partySchema, req.body);
-  res.status(201).json(addParty(actorOf(req), param(req, 'id'), body.org_id, body.role));
-});
-shipmentsRouter.delete('/shipments/:id/parties/:orgId/:role', (req, res) => {
-  res.json(removeParty(actorOf(req), param(req, 'id'), param(req, 'orgId'), param(req, 'role')));
-});
+shipmentsRouter.patch('/milestones/:id', async (req, res) => res.json(await updateMilestone(actor(req), param(req, 'id'), parse(milestoneUpdateSchema, req.body))));
+shipmentsRouter.patch('/cutoffs/:id', async (req, res) => res.json(await updateCutoff(actor(req), param(req, 'id'), parse(cutoffPatchSchema, req.body))));
 
-// ----- milestones -----
-shipmentsRouter.post('/shipments/:id/milestones', (req, res) => {
-  res.status(201).json(addMilestone(actorOf(req), param(req, 'id'), parse(milestoneCreateSchema, req.body)));
+shipmentsRouter.post('/shipments/:id/parties', async (req, res) => res.status(201).json(await parties.inviteParty(actor(req), param(req, 'id'), parse(addPartySchema, req.body))));
+shipmentsRouter.post('/parties/:id/respond', async (req, res) => {
+  const b = parse(respondPartySchema, req.body);
+  res.json(await parties.respondToInvite(actor(req), param(req, 'id'), b.accept, b.reason));
 });
-shipmentsRouter.patch('/shipments/:id/milestones/:mid', (req, res) => {
-  res.json(updateMilestone(actorOf(req), param(req, 'id'), param(req, 'mid'), parse(milestonePatchSchema, req.body)));
+shipmentsRouter.post('/parties/:id/replace', async (req, res) => {
+  const b = parse(replacePartySchema, req.body);
+  res.json(await parties.replaceParty(actor(req), param(req, 'id'), b.newOrgId, b.reason));
 });
+shipmentsRouter.post('/parties/:id/remove', async (req, res) => res.json(await parties.removeParty(actor(req), param(req, 'id'), parse(removePartySchema, req.body).reason)));
+shipmentsRouter.patch('/parties/:id/permissions', async (req, res) => res.json(await parties.setPartyPermissions(actor(req), param(req, 'id'), parse(partyPermissionsSchema, req.body))));
 
-// ----- reviews -----
-shipmentsRouter.post('/shipments/:id/reviews', (req, res) => res.json(reviewProvider(actorOf(req), param(req, 'id'), parse(reviewSchema, req.body))));
+shipmentsRouter.get('/shipments/:id/tasks', async (req, res) => res.json(await tasks.listShipmentTasks(actor(req), param(req, 'id'))));
+shipmentsRouter.post('/shipments/:id/tasks', async (req, res) => res.status(201).json(await tasks.createTask(actor(req), param(req, 'id'), parse(taskCreateSchema, req.body))));
 
-// ----- tasks -----
-shipmentsRouter.post('/shipments/:id/tasks', (req, res) => res.status(201).json(createTask(actorOf(req), param(req, 'id'), parse(taskSchema, req.body))));
-shipmentsRouter.get('/tasks', (req, res) => {
-  res.json(
-    listTasks(actorOf(req), {
-      scope: q(req, 'scope') as 'assigned_to_me' | 'created_by_me' | 'all' | undefined,
-      status: q(req, 'status'),
-      shipmentId: q(req, 'shipment_id'),
-    }),
-  );
-});
-shipmentsRouter.patch('/tasks/:id', (req, res) => res.json(updateTask(actorOf(req), param(req, 'id'), parse(taskPatchSchema, req.body))));
-shipmentsRouter.post('/tasks/:id/acknowledge', (req, res) => res.json(updateTask(actorOf(req), param(req, 'id'), { status: 'acknowledged' })));
-shipmentsRouter.get('/tasks/:id/guest-links', (req, res) => res.json(listGuestLinks(actorOf(req), param(req, 'id'))));
-shipmentsRouter.post('/tasks/:id/guest-links', (req, res) => {
-  const body = parse(z.object({ contact_label: z.string().trim().max(120).nullish(), expires_in_days: z.number().int().optional() }), req.body);
-  res.status(201).json(createGuestLink(actorOf(req), param(req, 'id'), body));
-});
-shipmentsRouter.delete('/guest-links/:id', (req, res) => {
-  revokeGuestLink(actorOf(req), param(req, 'id'));
-  res.json({ ok: true });
-});
-
-// ----- documents -----
-shipmentsRouter.get('/shipments/:id/documents', (req, res) => {
-  res.json(listDocuments(actorOf(req), param(req, 'id'), { includeSuperseded: q(req, 'all') === 'true' }));
-});
-shipmentsRouter.post('/shipments/:id/documents', upload.single('file'), (req, res) => {
-  const file = requireFile(req);
-  try {
-    const meta = parse(documentMetaSchema.extend({ share_with: jsonArray.optional() }), req.body);
-    res.status(201).json(addDocument(actorOf(req), param(req, 'id'), file, meta));
-  } finally {
-    if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-  }
-});
-shipmentsRouter.get('/documents/:id/versions', (req, res) => res.json(documentVersions(actorOf(req), param(req, 'id'))));
-shipmentsRouter.get('/documents/:id/download', (req, res) => {
-  const d = getVisibleDocument(actorOf(req), param(req, 'id'));
-  res.download(documentFilePath(d), d.file_name);
-});
-shipmentsRouter.post('/documents/:id/review', (req, res) => {
-  const body = parse(z.object({ status: z.enum(['approved', 'rejected']), note: z.string().trim().max(1000).nullish() }), req.body);
-  res.json(reviewDocument(actorOf(req), param(req, 'id'), body));
-});
-shipmentsRouter.patch('/documents/:id/sharing', (req, res) => {
-  const body = parse(z.object({ visibility: z.enum(['all_parties', 'restricted']), share_with: z.array(z.string()).optional() }), req.body);
-  res.json(updateSharing(actorOf(req), param(req, 'id'), body));
-});
+shipmentsRouter.get('/shipments/:id/ratings', async (req, res) => res.json(await shipmentRatings(actor(req), param(req, 'id'))));
+shipmentsRouter.post('/shipments/:id/ratings', async (req, res) => res.status(201).json(await rateProvider(actor(req), param(req, 'id'), parse(reviewSchema, req.body))));

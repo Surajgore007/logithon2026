@@ -1,0 +1,91 @@
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { api } from '@/lib/api';
+import { LIVE_MS } from '@/lib/hooks';
+import { timeAgo } from '@/lib/format';
+import type { ShipmentListItem } from '@/lib/types';
+import { Badge, Button, Card, cx, Empty, ErrorState, PageHeader, Spinner } from '@/components/ui';
+import { milestoneTone, modeLabel } from '@/components/shipment';
+
+const FILTERS = [
+  ['all', 'All'],
+  ['active', 'Active'],
+  ['draft', 'Drafts'],
+  ['action', 'Needs action'],
+] as const;
+
+export function ShipmentList() {
+  const [params, setParams] = useSearchParams();
+  const filter = params.get('status') ?? 'all';
+  const q = useQuery({ queryKey: ['shipments'], queryFn: () => api<ShipmentListItem[]>('/cr/shipments'), refetchInterval: LIVE_MS });
+  const rows = (q.data ?? []).filter((s) =>
+    filter === 'all' ? true : filter === 'action' ? s.openRequests + s.correctionsRequested > 0 : s.status === filter,
+  );
+  return (
+    <div>
+      <PageHeader
+        title="Shipments"
+        actions={
+          <Link to="/shipments/new">
+            <Button>
+              <Plus className="size-4" /> Create new shipment
+            </Button>
+          </Link>
+        }
+      />
+      <div className="mb-4 flex flex-wrap gap-1" role="tablist">
+        {FILTERS.map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={filter === k}
+            onClick={() => setParams(k === 'all' ? {} : { status: k })}
+            className={cx('rounded-full border px-3 py-1 text-sm', filter === k ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      {q.isLoading && <Spinner />}
+      {q.isError && <ErrorState error={q.error} retry={() => void q.refetch()} />}
+      {q.data && q.data.length === 0 && (
+        <Card>
+          <Empty title="No shipments yet. Create your first shipment." action={<Link to="/shipments/new"><Button>Create new shipment</Button></Link>} />
+        </Card>
+      )}
+      {q.data && q.data.length > 0 && rows.length === 0 && <Empty title="No shipments match this filter" />}
+      {rows.length > 0 && (
+        <ul className="space-y-2">
+          {rows.map((s) => {
+            const sb = s.customs.find((c) => c.type === 'sb_filing');
+            const leo = s.customs.find((c) => c.type === 'leo');
+            return (
+              <li key={s.id}>
+                <Link to={`/shipments/${s.id}`} className="block rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-slate-900">{s.ref}</span>
+                    {s.status === 'draft' ? <Badge>Draft</Badge> : <Badge tone="info">Active</Badge>}
+                    {s.openRequests > 0 && <Badge tone="warning">{s.openRequests} open request{s.openRequests > 1 ? 's' : ''}</Badge>}
+                    {s.correctionsRequested > 0 && <Badge tone="warning">Correction requested</Badge>}
+                    {sb && sb.status !== 'not_started' && <Badge tone={milestoneTone(sb.status)}>SB: {sb.label}</Badge>}
+                    {leo?.status === 'issued' && <Badge tone="success">LEO issued (broker reported)</Badge>}
+                  </div>
+                  <p className="mt-1 text-sm text-slate-700">
+                    {s.goodsDescription ?? 'No goods description yet'}
+                    <span className="text-slate-500"> · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}{s.mode ? ` · ${modeLabel(s.mode)}` : ''}</span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {s.broker ? `Broker: ${s.broker}` : 'No broker assigned'} · {s.documents} document{s.documents === 1 ? '' : 's'}
+                    {s.lastEvent ? ` · ${s.lastEvent.summary} (${timeAgo(s.lastEvent.at)})` : ` · edited ${timeAgo(s.updatedAt)}`}
+                  </p>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,91 +1,126 @@
-import { Router } from 'express';
-import bcrypt from 'bcryptjs';
+import { Router, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { get, insert, newId, now, run, tx } from '../../db';
-import { actorOf, requireAuth, signToken } from '../../lib/auth';
-import { conflict, HttpError } from '../../lib/errors';
-import { parse } from '../../lib/http';
-import { orgWithProfile } from '../orgs/service';
-import { CATEGORY_IDS } from '../../../../shared/constants';
+import {
+  acceptInviteSchema, forgotSchema, loginSchema, mfaCodeSchema, mfaVerifySchema, passwordSchema, registerSchema, resetSchema, tokenSchema,
+} from '@softlink/shared';
+import { config } from '../../config';
+import { AppError } from '../../lib/errors';
+import { actor, parse } from '../../lib/http';
+import * as auth from './service';
+import { requireAuth } from './middleware';
+
+const COOKIE = 'sl_refresh';
+const cookieOpts = () => ({
+  httpOnly: true,
+  secure: config.isProd,
+  sameSite: 'strict' as const,
+  path: '/api/auth',
+  maxAge: config.refreshTokenDays * 86400_000,
+});
+const meta = (req: Request) => ({ ua: req.header('user-agent'), ip: req.ip });
+
+function setSession(res: Response, s: auth.IssuedSession & { user: unknown }) {
+  res.cookie(COOKIE, s.refreshToken, cookieOpts());
+  return { accessToken: s.accessToken, user: s.user };
+}
+
+/** Cookie-authenticated endpoints also need this header; browsers cannot add it cross-site without CORS approval. */
+function requireCsrfHeader(req: Request) {
+  if (req.header('x-requested-with') !== 'softlink') throw new AppError(403, 'csrf', 'Missing request header');
+}
+
+const limiter = (max: number, windowMinutes = 15) =>
+  rateLimit({
+    windowMs: windowMinutes * 60_000,
+    limit: config.isTest ? 10_000 : max,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: { code: 'rate_limited', message: 'Too many attempts. Please wait a few minutes and try again.' } }),
+  });
 
 export const authRouter = Router();
 
-const registerSchema = z.object({
-  orgType: z.enum(['exporter', 'provider']),
-  orgName: z.string().trim().min(2).max(120),
-  name: z.string().trim().min(2).max(80),
-  email: z.string().trim().email(),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-  phone: z.string().trim().max(30).optional(),
-  city: z.string().trim().max(60).optional(),
-  state: z.string().trim().max(60).optional(),
-  gstin: z.string().trim().max(20).optional(),
-  iec: z.string().trim().max(20).optional(),
-  categories: z.array(z.enum(CATEGORY_IDS as [string, ...string[]])).optional(),
+authRouter.post('/register', limiter(10, 60), async (req, res) => {
+  const input = parse(registerSchema, req.body);
+  const partnerInvite = typeof req.body?.partnerInviteToken === 'string' ? req.body.partnerInviteToken : undefined;
+  const s = await auth.register(input, meta(req), { partnerInviteToken: partnerInvite });
+  res.status(201).json(setSession(res, s));
 });
 
-function session(userId: string) {
-  const user = get('SELECT id, name, email, role, phone, title, org_id FROM users WHERE id = ?', userId)!;
-  return { token: signToken(userId), user, org: orgWithProfile(user.org_id) };
-}
-
-authRouter.post('/register', (req, res) => {
-  const body = parse(registerSchema, req.body);
-  if (get('SELECT 1 FROM users WHERE email = ?', body.email)) throw conflict('An account with this email already exists');
-  if (body.orgType === 'provider' && !body.categories?.length) throw new HttpError(400, 'Select at least one service category');
-  const orgId = newId('org');
-  const userId = newId('usr');
-  const ts = now();
-  tx(() => {
-    insert('organizations', {
-      id: orgId,
-      type: body.orgType,
-      name: body.orgName,
-      email: body.email,
-      phone: body.phone,
-      city: body.city,
-      state: body.state,
-      gstin: body.gstin,
-      iec: body.iec,
-      verification_status: 'unverified',
-      created_at: ts,
-    });
-    if (body.orgType === 'provider') {
-      insert('provider_profiles', { org_id: orgId, categories: body.categories ?? [], cargo_types: ['general'], modes: ['sea'] });
-    }
-    insert('users', {
-      id: userId,
-      org_id: orgId,
-      name: body.name,
-      email: body.email.toLowerCase(),
-      password_hash: bcrypt.hashSync(body.password, 10),
-      role: 'owner',
-      phone: body.phone,
-      created_at: ts,
-      last_login_at: ts,
-    });
-  });
-  res.status(201).json(session(userId));
+authRouter.post('/login', limiter(20), async (req, res) => {
+  const { email, password } = parse(loginSchema, req.body);
+  const r = await auth.login(email, password, meta(req));
+  if (r.mfaRequired) return res.json({ mfaRequired: true, mfaToken: r.mfaToken });
+  res.json(setSession(res, r));
 });
 
-authRouter.post('/login', (req, res) => {
-  const { email, password } = parse(z.object({ email: z.string().trim(), password: z.string() }), req.body);
-  const user = get<{ id: string; password_hash: string }>('SELECT id, password_hash FROM users WHERE email = ?', email);
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) throw new HttpError(401, 'Invalid email or password');
-  run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), user.id);
-  res.json(session(user.id));
+authRouter.post('/mfa/verify', limiter(20), async (req, res) => {
+  const { mfaToken, code } = parse(mfaVerifySchema, req.body);
+  const r = await auth.verifyMfaLogin(mfaToken, code, meta(req));
+  if (r.mfaRequired) throw new AppError(500, 'unexpected', 'Unexpected MFA state');
+  res.json(setSession(res, r));
 });
 
-authRouter.get('/me', requireAuth, (req, res) => {
-  const { token: _t, ...rest } = session(actorOf(req).userId!);
-  res.json(rest);
+authRouter.post('/refresh', limiter(120), async (req, res) => {
+  requireCsrfHeader(req);
+  const token = req.cookies?.[COOKIE];
+  if (!token) return res.status(401).json({ error: { code: 'unauthorized', message: 'Please sign in' } });
+  try {
+    const s = await auth.refresh(token, meta(req));
+    res.json(setSession(res, s));
+  } catch (err) {
+    res.clearCookie(COOKIE, { path: '/api/auth' });
+    throw err;
+  }
 });
 
-authRouter.post('/change-password', requireAuth, (req, res) => {
-  const a = actorOf(req);
-  const body = parse(z.object({ current: z.string(), next: z.string().min(8) }), req.body);
-  const u = get<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', a.userId)!;
-  if (!bcrypt.compareSync(body.current, u.password_hash)) throw new HttpError(400, 'Current password is incorrect');
-  run('UPDATE users SET password_hash = ? WHERE id = ?', bcrypt.hashSync(body.next, 10), a.userId);
+authRouter.post('/logout', async (req, res) => {
+  requireCsrfHeader(req);
+  await auth.logout(req.cookies?.[COOKIE]);
+  res.clearCookie(COOKIE, { path: '/api/auth' });
+  res.json({ ok: true });
+});
+
+authRouter.post('/verify-email', limiter(30), async (req, res) => {
+  await auth.verifyEmail(parse(tokenSchema, req.body).token);
+  res.json({ ok: true });
+});
+authRouter.post('/forgot-password', limiter(5), async (req, res) => {
+  await auth.forgotPassword(parse(forgotSchema, req.body).email);
+  res.json({ ok: true, message: 'If an account exists for that email, a reset link is on its way.' });
+});
+authRouter.post('/reset-password', limiter(10), async (req, res) => {
+  const { token, password } = parse(resetSchema, req.body);
+  await auth.resetPassword(token, password);
+  res.json({ ok: true });
+});
+authRouter.get('/invite/:token', limiter(30), async (req, res) => res.json(await auth.inviteDetails(String(req.params.token))));
+authRouter.post('/accept-invite', limiter(10), async (req, res) => {
+  const { token, name, password } = parse(acceptInviteSchema, req.body);
+  const r = await auth.acceptInvite(token, name, password, meta(req));
+  if (r.mfaRequired) throw new AppError(500, 'unexpected', 'Unexpected MFA state');
+  res.json(setSession(res, r));
+});
+
+// signed-in
+authRouter.get('/me', requireAuth, async (req, res) => res.json(await auth.me(actor(req))));
+authRouter.post('/resend-verification', requireAuth, limiter(5), async (req, res) => {
+  await auth.resendVerification(actor(req));
+  res.json({ ok: true });
+});
+authRouter.post('/change-password', requireAuth, limiter(10), async (req, res) => {
+  const body = parse(z.object({ current: z.string().min(1), next: passwordSchema }), req.body);
+  await auth.changePassword(actor(req), body.current, body.next);
+  res.clearCookie(COOKIE, { path: '/api/auth' });
+  res.json({ ok: true, message: 'Password changed. Please sign in again on your other devices.' });
+});
+authRouter.post('/mfa/setup', requireAuth, async (req, res) => res.json(await auth.mfaSetup(actor(req))));
+authRouter.post('/mfa/enable', requireAuth, limiter(10), async (req, res) => {
+  await auth.mfaEnable(actor(req), parse(mfaCodeSchema, req.body).code);
+  res.json({ ok: true });
+});
+authRouter.post('/mfa/disable', requireAuth, limiter(10), async (req, res) => {
+  await auth.mfaDisable(actor(req), parse(mfaCodeSchema, req.body).code);
   res.json({ ok: true });
 });

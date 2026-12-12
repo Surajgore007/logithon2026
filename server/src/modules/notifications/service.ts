@@ -1,64 +1,103 @@
-import { all, get, run, insert, newId, now, scalar } from '../../db';
-import { emitToUser } from '../../lib/realtime';
-import { dispatchOutbound } from '../../lib/channels';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { defaultPrefs, NOTIFICATION_TYPES, type NotificationType } from '@softlink/shared';
+import { db } from '../../db/client';
+import { notifications, shipmentParties, users } from '../../db/schema';
 import type { Actor } from '../../lib/actor';
+import { newId } from '../../lib/ids';
+import { subscribe, type DomainEvent } from '../../platform/events';
+import { emitToOrgs, emitToUsers } from '../../platform/realtime';
+import { link, queueMessage } from './mailer';
 
-export type Severity = 'info' | 'success' | 'warning' | 'critical';
+type Prefs = ReturnType<typeof defaultPrefs>;
 
-export interface NotificationInput {
-  type: string;
-  title: string;
-  body?: string | null;
-  link?: string | null;
-  severity?: Severity;
-  /** When set, a user receives at most one notification with this key. */
-  dedupeKey?: string;
-}
-
-/** Notify every user of the given organisations, optionally skipping the user who caused it. */
-export function notifyOrgs(orgIds: string[], n: NotificationInput, excludeUserId?: string | null) {
-  const unique = [...new Set(orgIds.filter(Boolean))];
-  if (!unique.length) return 0;
-  const users = all<{ id: string; name: string; email: string; phone: string | null }>(
-    `SELECT id, name, email, phone FROM users WHERE org_id IN (${unique.map(() => '?').join(',')})`,
-    ...unique,
-  );
-  let sent = 0;
-  for (const u of users) {
-    if (excludeUserId && u.id === excludeUserId) continue;
-    if (n.dedupeKey && get('SELECT 1 FROM notifications WHERE user_id = ? AND dedupe_key = ?', u.id, n.dedupeKey)) continue;
-    const row = {
-      id: newId('ntf'),
-      user_id: u.id,
-      type: n.type,
-      severity: n.severity ?? 'info',
-      title: n.title,
-      body: n.body ?? null,
-      link: n.link ?? null,
-      dedupe_key: n.dedupeKey ?? null,
-      created_at: now(),
-    };
-    insert('notifications', row);
-    emitToUser(u.id, 'notification', row);
-    dispatchOutbound({ to: { userId: u.id, ...u }, severity: row.severity as Severity, title: n.title, body: n.body, link: n.link });
-    sent++;
+async function recipients(ev: DomainEvent, spec: NonNullable<DomainEvent['notify']>[number]) {
+  const ids = new Set<string>(spec.userIds ?? []);
+  const orgIds = (spec.orgIds ?? []).filter(Boolean);
+  if (orgIds.length) {
+    const rows = await db().select({ id: users.id }).from(users).where(and(inArray(users.orgId, orgIds), eq(users.status, 'active')));
+    rows.forEach((r) => ids.add(r.id));
   }
-  return sent;
+  if (!spec.includeActor && ev.actor.userId) ids.delete(ev.actor.userId);
+  if (!ids.size) return [];
+  return db().select().from(users).where(inArray(users.id, [...ids]));
 }
 
-export function listNotifications(actor: Actor, opts: { unreadOnly?: boolean; limit?: number }) {
-  const limit = Math.min(opts.limit ?? 50, 200);
-  const items = all(
-    `SELECT * FROM notifications WHERE user_id = ? ${opts.unreadOnly ? 'AND read_at IS NULL' : ''}
-      ORDER BY created_at DESC LIMIT ?`,
-    actor.userId,
-    limit,
-  );
-  const unread = scalar<number>('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL', actor.userId);
-  return { items, unread };
+/** Fan-out of domain events to people: in-app (respecting preferences), email/SMS/WhatsApp via the queue. */
+export async function dispatch(ev: DomainEvent) {
+  for (const spec of ev.notify ?? []) {
+    const people = await recipients(ev, spec);
+    if (!people.length) continue;
+    const inAppUsers: string[] = [];
+    for (const u of people) {
+      const prefs = (u.notificationPrefs ?? defaultPrefs()) as Prefs;
+      const p = prefs[spec.type] ?? defaultPrefs()[spec.type];
+      const critical = spec.severity === 'critical';
+      if (p.inApp || critical) {
+        await db().insert(notifications).values({
+          id: newId('ntf'),
+          userId: u.id,
+          type: spec.type,
+          severity: spec.severity ?? 'info',
+          title: spec.title.slice(0, 300),
+          body: spec.body?.slice(0, 1000) ?? null,
+          link: spec.link ?? null,
+          shipmentId: ev.shipmentId ?? null,
+        });
+        inAppUsers.push(u.id);
+      }
+      const text = `${spec.title}${spec.body ? `\n\n${spec.body}` : ''}${spec.link ? `\n\nOpen: ${link(spec.link)}` : ''}`;
+      if (p.email) await queueMessage('email', u.email, `[Softlink] ${spec.title}`, `${text}\n\nYou can change which emails you get in Settings → Notifications.`, u.id, `${ev.id}:${u.id}:email`);
+      if (u.phone && p.sms && (spec.severity === 'critical' || spec.severity === 'warning')) await queueMessage('sms', u.phone, '', spec.title, u.id, `${ev.id}:${u.id}:sms`);
+      if (u.phone && p.whatsapp && (spec.severity === 'critical' || spec.severity === 'warning')) await queueMessage('whatsapp', u.phone, '', text, u.id, `${ev.id}:${u.id}:wa`);
+    }
+    emitToUsers(inAppUsers, 'notification', { title: spec.title, body: spec.body, link: spec.link, severity: spec.severity ?? 'info' });
+  }
 }
 
-export function markRead(actor: Actor, id?: string) {
-  if (id) run('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL', now(), id, actor.userId);
-  else run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', now(), actor.userId);
+/** Realtime invalidation: tell every company involved which data changed. */
+export async function broadcast(ev: DomainEvent) {
+  const orgs = new Set<string>(ev.orgIds ?? []);
+  if (ev.actor.orgId) orgs.add(ev.actor.orgId);
+  if (ev.shipmentId) {
+    const rows = await db().select({ orgId: shipmentParties.orgId }).from(shipmentParties).where(and(eq(shipmentParties.shipmentId, ev.shipmentId), eq(shipmentParties.status, 'active')));
+    rows.forEach((r) => orgs.add(r.orgId));
+  }
+  emitToOrgs(orgs, 'changed', { type: ev.type, entity: ev.entity, entityId: ev.entityId, shipmentId: ev.shipmentId ?? null });
+}
+
+export function registerNotificationListeners() {
+  subscribe(dispatch);
+  subscribe(broadcast);
+}
+
+export async function listNotifications(actor: Actor, opts: { unread?: boolean; limit?: number } = {}) {
+  const rows = await db()
+    .select()
+    .from(notifications)
+    .where(and(eq(notifications.userId, actor.userId!), opts.unread ? isNull(notifications.readAt) : undefined))
+    .orderBy(desc(notifications.createdAt))
+    .limit(Math.min(opts.limit ?? 50, 200));
+  const [{ n }] = (await db().select({ n: sql<number>`count(*)::int` }).from(notifications).where(and(eq(notifications.userId, actor.userId!), isNull(notifications.readAt)))) as [{ n: number }];
+  return { items: rows, unread: n };
+}
+
+export async function markRead(actor: Actor, ids: string[] | 'all') {
+  await db()
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.userId, actor.userId!), isNull(notifications.readAt), ids === 'all' ? undefined : inArray(notifications.id, ids.length ? ids : ['-'])));
+  return { ok: true };
+}
+
+export async function getPrefs(actor: Actor) {
+  const [u] = await db().select({ prefs: users.notificationPrefs, phone: users.phone }).from(users).where(eq(users.id, actor.userId!));
+  return { prefs: { ...defaultPrefs(), ...(u?.prefs ?? {}) }, types: NOTIFICATION_TYPES, hasPhone: !!u?.phone };
+}
+
+export async function setPrefs(actor: Actor, prefs: Record<string, { inApp: boolean; email: boolean; sms: boolean; whatsapp: boolean }>) {
+  const valid = new Set(NOTIFICATION_TYPES.map((t) => t.id));
+  const clean = Object.fromEntries(Object.entries(prefs).filter(([k]) => valid.has(k as NotificationType)));
+  const current = await getPrefs(actor);
+  await db().update(users).set({ notificationPrefs: { ...current.prefs, ...clean } }).where(eq(users.id, actor.userId!));
+  return getPrefs(actor);
 }

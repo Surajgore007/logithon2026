@@ -1,486 +1,304 @@
-import { all, get, insert, newId, nextRef, now, run, scalar, tx, updateById, type Row } from '../../db';
-import { badRequest, forbidden, notFound } from '../../lib/errors';
-import type { Actor } from '../../lib/actor';
-import { publish } from '../../lib/events';
-import { requireShipmentOwner, shipmentAccess, shipmentOrgIds } from './access';
-import { ensureShipmentConversation, postSystemMessage } from '../messages/service';
-import { documentChecklist } from '../documents/service';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
-  MILESTONE_TEMPLATES,
-  OPEN_TASK_STATUSES,
-  categoryLabel,
-  laneForCountry,
-  type MilestoneStatus,
-  type Mode,
-} from '../../../../shared/constants';
+  EXPORTER_ONLY_FIELDS, PARTNER_EDITABLE_FIELDS, ShipmentStatus, laneForCountry, type ShipmentCreateInput, type ShipmentPatchInput,
+  COMMERCIAL_FIELDS, OPEN_TASK,
+} from '@softlink/shared';
+import { db, tx } from '../../db/client';
+import {
+  exceptions, milestones, promises, shipmentHistory, shipmentParties, shipments, tasks, documentRequirements, documents, cutoffs,
+} from '../../db/schema';
+import type { Actor } from '../../lib/actor';
+import { badRequest, conflict, forbidden, staleVersion } from '../../lib/errors';
+import { newId, nextShipmentRef } from '../../lib/ids';
+import { publish } from '../../platform/events';
+import { getAccess, redactShipment, requireExporter, type ShipmentAccess } from './access';
+import { createPlan, replan } from './plan';
+import { activeOrgIds, listCutoffs, listMilestones, partiesWithOrgs, type ShipmentRow } from './repository';
+import { postSystemMessage, ensureShipmentConversation } from '../messaging/service';
 
-const DAY = 86_400_000;
-const addDays = (iso: string, days: number) => new Date(new Date(iso).getTime() + days * DAY).toISOString();
-
-export interface ShipmentInput {
-  title: string;
-  mode: Mode;
-  incoterm?: string | null;
-  cargo_type?: string;
-  commodity?: string | null;
-  hs_code?: string | null;
-  gross_weight_kg?: number | null;
-  volume_cbm?: number | null;
-  packages?: number | null;
-  container_type?: string | null;
-  container_count?: number | null;
-  cargo_value?: number | null;
-  currency?: string;
-  origin_city?: string | null;
-  origin_port?: string | null;
-  destination_port?: string | null;
-  destination_country?: string | null;
-  consignee?: string | null;
-  ready_date?: string | null;
-  etd?: string | null;
-  eta?: string | null;
-  notes?: string | null;
-  external_ref?: string | null;
+export async function createShipment(actor: Actor, input: ShipmentCreateInput, opts: { isDemo?: boolean } = {}) {
+  if (actor.orgKind !== 'exporter' || !actor.orgId) throw forbidden('Only exporters can create shipments');
+  return tx(async () => {
+    const id = newId('shp');
+    const ref = await nextShipmentRef();
+    const [s] = await db()
+      .insert(shipments)
+      .values({
+        ...input,
+        hsCode: input.hsCode ?? null,
+        unNumber: input.unNumber ?? null,
+        cargoReadyDate: input.cargoReadyDate ? new Date(input.cargoReadyDate) : null,
+        etd: input.etd ? new Date(input.etd) : null,
+        eta: input.eta ? new Date(input.eta) : null,
+        id,
+        ref,
+        exporterOrgId: actor.orgId!,
+        tradeLane: laneForCountry(input.destCountry),
+        createdBy: actor.userId ?? actor.orgId!,
+        isDemo: !!opts.isDemo,
+      })
+      .returning();
+    await db().insert(shipmentParties).values({
+      id: newId('pty'),
+      shipmentId: id,
+      orgId: actor.orgId!,
+      role: 'exporter',
+      status: 'active',
+      permissions: { viewCommercials: true, uploadDocuments: true, raiseQueries: true },
+      joinedAt: new Date(),
+    });
+    await createPlan(s!);
+    await ensureShipmentConversation(s!);
+    await publish({
+      type: 'shipment.created',
+      actor,
+      entity: 'shipment',
+      entityId: id,
+      shipmentId: id,
+      summary: `Created shipment ${ref}: ${input.title}`,
+      data: { ref, mode: input.mode, incoterm: input.incoterm, destCountry: input.destCountry },
+    });
+    return s!;
+  });
 }
 
-// ---------- create / read ----------
-
-export function createShipment(actor: Actor, input: ShipmentInput) {
-  if (actor.orgType !== 'exporter' && !actor.isAdmin) throw forbidden('Only exporters can create shipments');
-  const id = newId('shp');
-  const ts = now();
-  const readyDate = input.ready_date ? new Date(input.ready_date).toISOString() : addDays(ts, 7);
-  tx(() => {
-    insert('shipments', {
-      id,
-      ref: nextRef('shipments', 'SHP'),
-      exporter_org_id: actor.orgId,
-      ...input,
-      cargo_type: input.cargo_type ?? 'general',
-      currency: input.currency ?? 'USD',
-      trade_lane: laneForCountry(input.destination_country),
-      ready_date: readyDate,
-      status: 'planning',
-      created_by: actor.userId,
-      created_at: ts,
-      updated_at: ts,
-    });
-    insert('shipment_parties', { shipment_id: id, org_id: actor.orgId, role: 'exporter', added_by: actor.label, added_at: ts });
-    MILESTONE_TEMPLATES[input.mode].forEach((m, i) => {
-      insert('milestones', {
-        id: newId('mst'),
-        shipment_id: id,
-        code: m.code,
-        label: m.label,
-        seq: (i + 1) * 10,
-        owner_role: m.owner,
-        status: 'pending',
-        planned_at: addDays(readyDate, m.offsetDays),
-        is_departure: m.departure ? 1 : 0,
-        is_final: m.final ? 1 : 0,
-      });
-    });
-    ensureShipmentConversation(id);
-  });
-  const s = get('SELECT * FROM shipments WHERE id = ?', id)!;
-  publish({
-    type: 'shipment.created',
-    actor,
-    shipmentId: id,
-    summary: `Shipment ${s.ref} created (${input.mode}, ${input.origin_city ?? '?'} → ${input.destination_country ?? '?'})`,
-    audienceOrgIds: [actor.orgId],
-    data: { ref: s.ref, external_ref: s.external_ref },
-  });
-  return s;
-}
-
-export interface ShipmentFilters {
+export interface ShipmentListFilters {
   status?: string;
   q?: string;
-  role?: 'owner' | 'partner';
+  scope?: 'active' | 'all' | 'invitations';
 }
 
-export function listShipments(actor: Actor, f: ShipmentFilters = {}) {
-  const where: string[] = [];
-  const params: unknown[] = [];
-  if (!actor.isAdmin || f.role) {
-    if (f.role === 'owner') {
-      where.push('s.exporter_org_id = ?');
-      params.push(actor.orgId);
-    } else if (f.role === 'partner') {
-      where.push('s.exporter_org_id != ? AND EXISTS (SELECT 1 FROM shipment_parties p WHERE p.shipment_id = s.id AND p.org_id = ?)');
-      params.push(actor.orgId, actor.orgId);
-    } else {
-      where.push('(s.exporter_org_id = ? OR EXISTS (SELECT 1 FROM shipment_parties p WHERE p.shipment_id = s.id AND p.org_id = ?))');
-      params.push(actor.orgId, actor.orgId);
-    }
-  }
-  if (f.status === 'active') where.push(`s.status NOT IN ('delivered','cancelled')`);
-  else if (f.status) {
-    where.push('s.status = ?');
-    params.push(f.status);
-  }
+export async function listShipments(actor: Actor, f: ShipmentListFilters = {}) {
+  if (!actor.orgId) return [];
+  const partyStatuses = f.scope === 'invitations' ? ['invited'] : ['active'];
+  const visible = await db()
+    .select({ shipmentId: shipmentParties.shipmentId })
+    .from(shipmentParties)
+    .where(and(eq(shipmentParties.orgId, actor.orgId), inArray(shipmentParties.status, partyStatuses)));
+  const ids = [...new Set(visible.map((v) => v.shipmentId))];
+  if (!ids.length) return [];
+  let rows = await db().select().from(shipments).where(inArray(shipments.id, ids)).orderBy(desc(shipments.updatedAt));
+  if (f.scope === 'active' || (!f.scope && !f.status)) rows = rows.filter((r) => !['closed', 'cancelled'].includes(r.status));
+  if (f.status) rows = rows.filter((r) => r.status === f.status);
   if (f.q) {
-    where.push('(s.ref LIKE ? OR s.title LIKE ? OR s.commodity LIKE ? OR s.destination_country LIKE ? OR s.external_ref LIKE ?)');
-    params.push(...Array(5).fill(`%${f.q}%`));
+    const q = f.q.toLowerCase();
+    rows = rows.filter((r) => [r.ref, r.title, r.buyerName, r.commodity, r.destCountry, r.poNumber, r.bookingNo, r.blNo].some((v) => v?.toLowerCase().includes(q)));
   }
-  return all(
-    `SELECT s.*, o.name AS exporter_name,
-            (SELECT COUNT(*) FROM milestones m WHERE m.shipment_id = s.id AND m.status IN ('done','skipped')) AS milestones_done,
-            (SELECT COUNT(*) FROM milestones m WHERE m.shipment_id = s.id) AS milestones_total,
-            (SELECT COUNT(*) FROM milestones m WHERE m.shipment_id = s.id AND m.status = 'delayed') AS delayed_count,
-            (SELECT COUNT(*) FROM tasks t WHERE t.shipment_id = s.id AND t.status IN ('assigned','acknowledged','in_progress','blocked')) AS open_tasks,
-            (SELECT label FROM milestones m WHERE m.shipment_id = s.id AND m.status NOT IN ('done','skipped') ORDER BY seq LIMIT 1) AS next_milestone
-       FROM shipments s JOIN organizations o ON o.id = s.exporter_org_id
-      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY CASE s.status WHEN 'cancelled' THEN 2 WHEN 'delivered' THEN 1 ELSE 0 END, s.updated_at DESC LIMIT 500`,
-    ...params,
-  );
+  if (!rows.length) return [];
+  const sIds = rows.map((r) => r.id);
+  const msRows = await db()
+    .select({ shipmentId: milestones.shipmentId, status: milestones.status, label: milestones.label, seq: milestones.seq, plannedAt: milestones.plannedAt, responsibility: milestones.responsibility })
+    .from(milestones)
+    .where(inArray(milestones.shipmentId, sIds));
+  const excRows = await db()
+    .select({ shipmentId: exceptions.shipmentId, n: sql<number>`count(*)::int`, maxSev: sql<number>`max(case severity when 'critical' then 4 when 'high' then 3 when 'medium' then 2 else 1 end)::int` })
+    .from(exceptions)
+    .where(and(inArray(exceptions.shipmentId, sIds), inArray(exceptions.status, ['open', 'acknowledged'])))
+    .groupBy(exceptions.shipmentId);
+  const myTasks = await db()
+    .select({ shipmentId: tasks.shipmentId, n: sql<number>`count(*)::int` })
+    .from(tasks)
+    .where(and(inArray(tasks.shipmentId, sIds), eq(tasks.assigneeOrgId, actor.orgId), inArray(tasks.status, OPEN_TASK)))
+    .groupBy(tasks.shipmentId);
+  const now = Date.now();
+  return rows.map((r) => {
+    const ms = msRows.filter((m) => m.shipmentId === r.id).sort((a, b) => a.seq - b.seq);
+    const done = ms.filter((m) => m.status === 'done' || m.status === 'skipped').length;
+    const next = ms.find((m) => m.status !== 'done' && m.status !== 'skipped');
+    const overdue = ms.filter((m) => m.status !== 'done' && m.status !== 'skipped' && m.plannedAt && m.plannedAt.getTime() < now).length;
+    const exc = excRows.find((e) => e.shipmentId === r.id);
+    const isExporter = r.exporterOrgId === actor.orgId;
+    return {
+      id: r.id,
+      ref: r.ref,
+      title: r.title,
+      status: r.status,
+      mode: r.mode,
+      incoterm: r.incoterm,
+      buyerName: r.buyerName,
+      originCity: r.originCity,
+      originPort: r.originPort,
+      destCountry: r.destCountry,
+      destPort: r.destPort,
+      etd: r.etd,
+      eta: r.eta,
+      cargoReadyDate: r.cargoReadyDate,
+      updatedAt: r.updatedAt,
+      isExporter,
+      progress: { done, total: ms.length, next: next?.label ?? null, nextPlannedAt: next?.plannedAt ?? null, overdue },
+      openExceptions: exc?.n ?? 0,
+      worstSeverity: exc ? (['low', 'medium', 'high', 'critical'][exc.maxSev - 1] ?? 'low') : null,
+      myOpenTasks: myTasks.find((t) => t.shipmentId === r.id)?.n ?? 0,
+    };
+  });
 }
 
-export function listParties(shipmentId: string) {
-  return all(
-    `SELECT sp.org_id, sp.role, sp.added_at, o.name, o.city, o.verification_status, o.phone, o.email
-       FROM shipment_parties sp JOIN organizations o ON o.id = sp.org_id
-      WHERE sp.shipment_id = ? ORDER BY CASE sp.role WHEN 'exporter' THEN 0 ELSE 1 END, sp.added_at`,
-    shipmentId,
-  );
-}
-
-export function listMilestones(shipmentId: string) {
-  return all('SELECT * FROM milestones WHERE shipment_id = ? ORDER BY seq', shipmentId).map((m): Row => ({
-    ...m,
-    is_departure: !!m.is_departure,
-    is_final: !!m.is_final,
-  }));
-}
-
-export function getShipmentDetail(actor: Actor, idOrRef: string) {
-  const access = shipmentAccess(idOrRef, actor);
-  const s = access.shipment;
-  const milestones = listMilestones(s.id);
-  const tasks = all(
-    `SELECT t.*, o.name AS assignee_name FROM tasks t LEFT JOIN organizations o ON o.id = t.assignee_org_id
-      WHERE t.shipment_id = ? ORDER BY CASE t.status WHEN 'completed' THEN 1 WHEN 'cancelled' THEN 2 ELSE 0 END, t.due_at`,
-    s.id,
-  );
-  const done = milestones.filter((m) => m.status === 'done' || m.status === 'skipped').length;
-  const exporter = get('SELECT id, name, city, phone, email FROM organizations WHERE id = ?', s.exporter_org_id);
-  const review = all('SELECT provider_org_id, rating FROM reviews WHERE shipment_id = ?', s.id);
+export async function getShipmentDetail(actor: Actor, id: string) {
+  const a = await getAccess(actor, id, { allowInvited: true });
+  const invitedOnly = !a.isExporter && a.parties.every((p) => p.status === 'invited');
+  const s = redactShipment(a.shipment as unknown as Record<string, unknown>, a);
+  if (invitedOnly) {
+    // Before accepting, a provider sees what it needs to decide – not documents, parties or prices.
+    const pick = ['id', 'ref', 'title', 'status', 'mode', 'incoterm', 'commodity', 'cargoType', 'hazardous', 'originCity', 'originPort', 'destCountry', 'destPort', 'cargoReadyDate', 'etd', 'packages', 'grossWeightKg', 'volumeCbm', 'containers'];
+    return {
+      shipment: Object.fromEntries(pick.map((k) => [k, s[k]])),
+      access: { isExporter: false, roles: a.roles, invited: true, perms: a.perms },
+      invitations: a.parties.map((p) => ({ id: p.id, role: p.role, message: p.message, createdAt: p.createdAt })),
+    };
+  }
+  const [parties, ms, cuts] = await Promise.all([partiesWithOrgs(id), listMilestones(id), listCutoffs(id)]);
+  const openTasks = await db()
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tasks)
+    .where(and(eq(tasks.shipmentId, id), inArray(tasks.status, OPEN_TASK)));
+  const missingDocs = await countMissingDocs(id);
+  const openExc = await db()
+    .select({ n: sql<number>`count(*)::int` })
+    .from(exceptions)
+    .where(and(eq(exceptions.shipmentId, id), inArray(exceptions.status, ['open', 'acknowledged'])));
   return {
-    shipment: { ...s, exporter },
-    access: { isOwner: access.isOwner, roles: access.roles, canWrite: access.canWrite },
-    parties: listParties(s.id),
-    milestones,
-    tasks,
-    checklist: documentChecklist(s),
-    reviews: review,
-    conversationId: ensureShipmentConversation(s.id),
-    progress: milestones.length ? Math.round((done / milestones.length) * 100) : 0,
-    stats: {
-      openTasks: tasks.filter((t) => OPEN_TASK_STATUSES.includes(t.status)).length,
-      overdueTasks: tasks.filter((t) => OPEN_TASK_STATUSES.includes(t.status) && t.due_at && t.due_at < now()).length,
-      delayedMilestones: milestones.filter((m) => m.status === 'delayed').length,
-      documents: scalar<number>(`SELECT COUNT(*) FROM documents WHERE shipment_id = ? AND status != 'superseded'`, s.id),
+    shipment: s,
+    access: {
+      isExporter: a.isExporter,
+      roles: a.roles,
+      invited: false,
+      perms: a.perms,
+      editableFields: editableFields(a),
+      nextStatuses: a.isExporter ? ShipmentStatus.next(a.shipment.status as never).filter((x) => x === 'cancelled' || x === 'closed') : [],
     },
+    parties: parties.map((p) => ({
+      id: p.party.id,
+      orgId: p.party.orgId,
+      orgName: p.orgName,
+      orgCity: p.orgCity,
+      kycStatus: p.orgKycStatus,
+      role: p.party.role,
+      status: p.party.status,
+      permissions: a.isExporter || p.party.orgId === actor.orgId ? p.party.permissions : undefined,
+      joinedAt: p.party.joinedAt,
+      endedAt: p.party.endedAt,
+      endReason: a.isExporter ? p.party.endReason : undefined,
+      replacedByPartyId: p.party.replacedByPartyId,
+    })),
+    milestones: ms,
+    cutoffs: cuts,
+    counts: { openTasks: openTasks[0]?.n ?? 0, missingDocs, openExceptions: openExc[0]?.n ?? 0 },
   };
 }
 
-export function updateShipment(actor: Actor, idOrRef: string, patch: Partial<ShipmentInput> & { status?: 'cancelled' | 'planning' }) {
-  const { shipment } = requireShipmentOwner(idOrRef, actor);
-  const values: Row = { ...patch, updated_at: now() };
-  if (patch.destination_country !== undefined) values.trade_lane = laneForCountry(patch.destination_country);
-  updateById('shipments', shipment.id, values);
-  const changed = Object.keys(patch).join(', ');
-  publish({
-    type: 'shipment.updated',
-    actor,
-    shipmentId: shipment.id,
-    summary: patch.status === 'cancelled' ? `Shipment ${shipment.ref} cancelled` : `Shipment details updated (${changed})`,
-    audienceOrgIds: shipmentOrgIds(shipment.id),
-    notify:
-      patch.status === 'cancelled' || patch.etd || patch.eta
-        ? {
-            orgIds: shipmentOrgIds(shipment.id),
-            title: patch.status === 'cancelled' ? `${shipment.ref} was cancelled` : `${shipment.ref} schedule changed`,
-            link: `/shipments/${shipment.id}`,
-            severity: 'warning',
-          }
-        : undefined,
-    data: { ref: shipment.ref, fields: Object.keys(patch) },
-  });
-  return get('SELECT * FROM shipments WHERE id = ?', shipment.id);
+async function countMissingDocs(shipmentId: string) {
+  const reqs = await db().select().from(documentRequirements).where(and(eq(documentRequirements.shipmentId, shipmentId), eq(documentRequirements.required, true), eq(documentRequirements.waived, false)));
+  if (!reqs.length) return 0;
+  const docs = await db()
+    .select({ docType: documents.docType })
+    .from(documents)
+    .where(and(eq(documents.shipmentId, shipmentId), inArray(documents.status, ['uploaded', 'approved'])));
+  const have = new Set(docs.map((d) => d.docType));
+  return reqs.filter((r) => !have.has(r.docType)).length;
 }
 
-// ---------- parties ----------
-
-export function addParty(actor: Actor, idOrRef: string, orgId: string, role: string) {
-  const { shipment } = requireShipmentOwner(idOrRef, actor);
-  const org = get<{ id: string; name: string; type: string }>('SELECT id, name, type FROM organizations WHERE id = ?', orgId);
-  if (!org) throw notFound('Organisation');
-  if (org.type !== 'provider') throw badRequest('Only logistics providers can be added as partners');
-  const res = run(
-    'INSERT OR IGNORE INTO shipment_parties (shipment_id, org_id, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)',
-    shipment.id,
-    orgId,
-    role,
-    actor.label,
-    now(),
-  );
-  ensureShipmentConversation(shipment.id);
-  if (res.changes) {
-    publish({
-      type: 'shipment.party_added',
-      actor,
-      shipmentId: shipment.id,
-      summary: `${org.name} added as ${categoryLabel(role)}`,
-      audienceOrgIds: shipmentOrgIds(shipment.id),
-      notify: {
-        orgIds: [orgId],
-        title: `You were added to shipment ${shipment.ref}`,
-        body: `${actor.orgName} added you as ${categoryLabel(role)} for "${shipment.title}"`,
-        link: `/shipments/${shipment.id}`,
-        severity: 'info',
-      },
-      data: { org_id: orgId, role },
-    });
-  }
-  return listParties(shipment.id);
+export function editableFields(a: ShipmentAccess): string[] | 'all' {
+  if (a.isExporter) return 'all';
+  return [...new Set(a.roles.flatMap((r) => PARTNER_EDITABLE_FIELDS[r as keyof typeof PARTNER_EDITABLE_FIELDS] ?? []))];
 }
 
-export function removeParty(actor: Actor, idOrRef: string, orgId: string, role: string) {
-  const { shipment } = requireShipmentOwner(idOrRef, actor);
-  if (role === 'exporter') throw badRequest('The exporter cannot be removed');
-  const open = scalar<number>(
-    `SELECT COUNT(*) FROM tasks WHERE shipment_id = ? AND assignee_org_id = ? AND status IN ('assigned','acknowledged','in_progress','blocked')`,
-    shipment.id,
-    orgId,
-  );
-  if (open) throw badRequest('Reassign or cancel this partner’s open tasks first');
-  run('DELETE FROM shipment_parties WHERE shipment_id = ? AND org_id = ? AND role = ?', shipment.id, orgId, role);
-  if (!get('SELECT 1 FROM shipment_parties WHERE shipment_id = ? AND org_id = ?', shipment.id, orgId)) {
-    run(
-      `DELETE FROM conversation_members WHERE org_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE type = 'shipment' AND shipment_id = ?)`,
-      orgId,
-      shipment.id,
-    );
-  }
-  publish({
-    type: 'shipment.party_removed',
-    actor,
-    shipmentId: shipment.id,
-    summary: `Partner removed (${categoryLabel(role)})`,
-    audienceOrgIds: [...shipmentOrgIds(shipment.id), orgId],
-  });
-  return listParties(shipment.id);
-}
+const DATE_FIELDS = new Set(['cargoReadyDate', 'etd', 'eta', 'sbDate', 'leoDate']);
+const PLAN_FIELDS = new Set(['cargoReadyDate', 'etd', 'eta']);
 
-// ---------- milestones ----------
-
-export interface MilestonePatch {
-  status?: MilestoneStatus;
-  actual_at?: string | null;
-  planned_at?: string | null;
-  location?: string | null;
-  note?: string | null;
-}
-
-/** Derive the shipment status from milestone progress. */
-function recomputeShipmentStatus(shipmentId: string) {
-  const s = get<{ status: string }>('SELECT status FROM shipments WHERE id = ?', shipmentId)!;
-  if (s.status === 'cancelled') return s.status;
-  const ms = all<{ status: string; is_departure: number; is_final: number }>(
-    'SELECT status, is_departure, is_final FROM milestones WHERE shipment_id = ?',
-    shipmentId,
-  );
-  const done = (m: { status: string }) => m.status === 'done';
-  const next = ms.some((m) => m.is_final && done(m))
-    ? 'delivered'
-    : ms.some((m) => m.is_departure && done(m))
-      ? 'in_transit'
-      : ms.some(done)
-        ? 'in_progress'
-        : 'planning';
-  if (next !== s.status) {
-    run('UPDATE shipments SET status = ?, updated_at = ? WHERE id = ?', next, now(), shipmentId);
-    if (next === 'delivered') {
-      run(
-        `UPDATE provider_profiles SET completed_jobs = completed_jobs + 1
-          WHERE org_id IN (SELECT DISTINCT org_id FROM shipment_parties WHERE shipment_id = ? AND role != 'exporter')`,
-        shipmentId,
-      );
+/** Master Shipment Profile update: field-level permissions, optimistic version check, history. */
+export async function patchShipment(actor: Actor, id: string, input: ShipmentPatchInput) {
+  return tx(async () => {
+    const a = await getAccess(actor, id);
+    const [locked] = await db().select().from(shipments).where(eq(shipments.id, id)).for('update');
+    const s = locked!;
+    if (s.version !== input.version) throw staleVersion('This shipment');
+    if (['closed', 'cancelled'].includes(s.status)) throw conflict(`This shipment is ${s.status}; it can no longer be edited`);
+    const allowed = editableFields(a);
+    const changes: Record<string, [unknown, unknown]> = {};
+    const values: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(input)) {
+      if (key === 'version' || raw === undefined) continue;
+      if (allowed !== 'all' && !allowed.includes(key)) throw forbidden(`You cannot change "${key}" on this shipment`);
+      if (!a.isExporter && (EXPORTER_ONLY_FIELDS as readonly string[]).includes(key)) throw forbidden(`Only the exporter can change "${key}"`);
+      const value = DATE_FIELDS.has(key) && raw ? new Date(raw as string) : raw;
+      const current = (s as Record<string, unknown>)[key];
+      if (JSON.stringify(current) === JSON.stringify(value)) continue;
+      changes[key] = [current ?? null, value ?? null];
+      values[key] = value;
     }
-  }
-  return next;
-}
-
-function canUpdateMilestone(actor: Actor, access: { isOwner: boolean; roles: string[] }, milestone: Row) {
-  if (access.isOwner || actor.isAdmin) return true;
-  if (access.roles.includes(milestone.owner_role)) return true;
-  // A provider explicitly assigned a task linked to this milestone may also update it.
-  return !!get(
-    'SELECT 1 FROM tasks WHERE shipment_id = ? AND milestone_code = ? AND assignee_org_id = ?',
-    milestone.shipment_id,
-    milestone.code,
-    actor.orgId,
-  );
-}
-
-export function updateMilestone(actor: Actor, shipmentIdOrRef: string, milestoneIdOrCode: string, patch: MilestonePatch) {
-  const access = shipmentAccess(shipmentIdOrRef, actor);
-  const s = access.shipment;
-  const m = get('SELECT * FROM milestones WHERE shipment_id = ? AND (id = ? OR code = ?)', s.id, milestoneIdOrCode, milestoneIdOrCode);
-  if (!m) throw notFound('Milestone');
-  if (!canUpdateMilestone(actor, access, m)) {
-    throw forbidden(`Only the ${categoryLabel(m.owner_role)} or the exporter can update "${m.label}"`);
-  }
-  const ts = now();
-  let newStatus: string = m.status;
-  tx(() => {
-    const values: Row = { ...patch, updated_by_org: actor.orgId, updated_by_label: actor.label, source: actor.source, updated_at: ts };
-    if (patch.status === 'done' && !patch.actual_at && !m.actual_at) values.actual_at = ts;
-    if (patch.status === 'pending') values.actual_at = patch.actual_at ?? null;
-    updateById('milestones', m.id, values);
-    if (patch.status === 'done' || patch.status === 'skipped') {
-      // Close the linked tasks - the work they track is done.
-      run(
-        `UPDATE tasks SET status = 'completed', completed_at = ?, updated_at = ?
-          WHERE shipment_id = ? AND milestone_code = ? AND status IN ('assigned','acknowledged','in_progress','blocked')`,
-        ts,
-        ts,
-        s.id,
-        m.code,
-      );
-    }
-    newStatus = recomputeShipmentStatus(s.id);
-    run('UPDATE shipments SET updated_at = ? WHERE id = ?', ts, s.id);
-  });
-
-  const statusChanged = patch.status && patch.status !== m.status;
-  const label = `${m.label}${patch.status ? ` → ${patch.status.replace('_', ' ')}` : ' updated'}`;
-  if (statusChanged && patch.status === 'done') postSystemMessage(s.id, `✓ ${m.label}${patch.location ? ` at ${patch.location}` : ''} (by ${actor.orgName})`);
-  const orgs = shipmentOrgIds(s.id);
-  publish({
-    type: 'milestone.updated',
-    actor,
-    shipmentId: s.id,
-    summary: `${label}${patch.note ? ` - ${patch.note}` : ''}`,
-    audienceOrgIds: orgs,
-    notify: statusChanged
-      ? {
-          orgIds: orgs,
-          title: `${s.ref}: ${label}`,
-          body: patch.note ?? `Updated by ${actor.label}`,
-          link: `/shipments/${s.id}`,
-          severity: patch.status === 'delayed' ? 'critical' : patch.status === 'done' ? 'success' : 'info',
-        }
-      : undefined,
-    data: { ref: s.ref, milestone: m.code, status: patch.status ?? m.status, actual_at: patch.actual_at, location: patch.location, shipment_status: newStatus },
-  });
-  if (newStatus !== s.status) {
-    publish({
+    if (!Object.keys(changes).length) return getShipmentDetail(actor, id);
+    if ('mode' in changes && s.status !== 'planning') throw conflict('The transport mode cannot change after booking. Cancel and create a new shipment instead.');
+    if ('mode' in changes) throw badRequest('Changing the transport mode rebuilds the plan – create a new shipment for a different mode');
+    if ('destCountry' in values) values.tradeLane = laneForCountry(values.destCountry as string);
+    const version = s.version + 1;
+    await db().update(shipments).set({ ...values, version, updatedAt: new Date() }).where(eq(shipments.id, id));
+    await db().insert(shipmentHistory).values({ id: newId('shh'), shipmentId: id, version, changes, source: actor.source, actorUserId: actor.userId, actorOrgId: actor.orgId });
+    const updated = (await db().select().from(shipments).where(eq(shipments.id, id)))[0]!;
+    if (Object.keys(changes).some((k) => PLAN_FIELDS.has(k) || k === 'incoterm')) await replan(updated);
+    const fields = Object.keys(changes);
+    const safeFields = fields.filter((f) => !(COMMERCIAL_FIELDS as readonly string[]).includes(f));
+    await publish({
       type: 'shipment.updated',
       actor,
-      shipmentId: s.id,
-      summary: `Shipment status: ${s.status} → ${newStatus}`,
-      audienceOrgIds: orgs,
-      data: { ref: s.ref, status: newStatus },
+      entity: 'shipment',
+      entityId: id,
+      shipmentId: id,
+      summary: `Updated ${fields.map(humanField).join(', ')}`,
+      data: { ref: s.ref, fields: safeFields, version },
     });
-  }
-  return get('SELECT * FROM milestones WHERE id = ?', m.id);
+    if (PLAN_FIELDS.has('etd') && 'etd' in changes) await postSystemMessage(id, `ETD changed to ${String(values.etd ? (values.etd as Date).toISOString().slice(0, 10) : 'not set')} by ${actor.orgName}. Plan and cutoffs were updated.`);
+    return getShipmentDetail(actor, id);
+  });
 }
 
-export function addMilestone(actor: Actor, shipmentIdOrRef: string, input: { label: string; owner_role: string; planned_at?: string | null; after_code?: string | null }) {
-  const { shipment } = requireShipmentOwner(shipmentIdOrRef, actor);
-  let seq = (scalar<number>('SELECT MAX(seq) FROM milestones WHERE shipment_id = ?', shipment.id) ?? 0) + 10;
-  if (input.after_code) {
-    const after = get<{ seq: number }>('SELECT seq FROM milestones WHERE shipment_id = ? AND code = ?', shipment.id, input.after_code);
-    if (after) seq = after.seq + 1;
-  }
-  const code = `CUSTOM_${Date.now().toString(36).toUpperCase()}`;
-  insert('milestones', {
-    id: newId('mst'),
-    shipment_id: shipment.id,
-    code,
-    label: input.label,
-    seq,
-    owner_role: input.owner_role,
-    status: 'pending',
-    planned_at: input.planned_at,
+export const humanField = (f: string) => f.replace(/([A-Z])/g, ' $1').replace(/Minor$/, '').toLowerCase().trim();
+
+export async function shipmentHistoryList(actor: Actor, id: string) {
+  const a = await getAccess(actor, id);
+  const rows = await db().select().from(shipmentHistory).where(eq(shipmentHistory.shipmentId, id)).orderBy(desc(shipmentHistory.createdAt));
+  const names = await (await import('./repository')).orgNames(rows.map((r) => r.actorOrgId).filter(Boolean) as string[]);
+  return rows.map((r) => {
+    const changes = { ...r.changes };
+    if (!a.perms.viewCommercials) for (const f of COMMERCIAL_FIELDS) if (f in changes) changes[f] = ['hidden', 'hidden'];
+    return { ...r, changes, actorOrgName: r.actorOrgId ? names.get(r.actorOrgId) ?? null : null };
   });
-  publish({
-    type: 'milestone.added',
-    actor,
-    shipmentId: shipment.id,
-    summary: `Milestone added: ${input.label}`,
-    audienceOrgIds: shipmentOrgIds(shipment.id),
-  });
-  return listMilestones(shipment.id);
 }
 
-// ---------- activity & reviews ----------
-
-export function listActivity(actor: Actor, shipmentIdOrRef: string) {
-  const { shipment } = shipmentAccess(shipmentIdOrRef, actor);
-  return all('SELECT * FROM activity WHERE shipment_id = ? ORDER BY created_at DESC LIMIT 300', shipment.id);
+export async function cancelShipment(actor: Actor, id: string, reason: string) {
+  return tx(async () => {
+    const a = await getAccess(actor, id);
+    requireExporter(a);
+    const [s] = await db().select().from(shipments).where(eq(shipments.id, id)).for('update');
+    ShipmentStatus.assert(s!.status as never, 'cancelled');
+    await db().update(shipments).set({ status: 'cancelled', cancelReason: reason, updatedAt: new Date(), version: s!.version + 1 }).where(eq(shipments.id, id));
+    await db().update(tasks).set({ status: 'cancelled' }).where(and(eq(tasks.shipmentId, id), inArray(tasks.status, OPEN_TASK)));
+    await db().update(promises).set({ status: 'cancelled', resolvedAt: new Date() }).where(and(eq(promises.shipmentId, id), eq(promises.status, 'open')));
+    await db().update(cutoffs).set({ status: 'met' }).where(and(eq(cutoffs.shipmentId, id), eq(cutoffs.status, 'open')));
+    const orgs = await activeOrgIds(id);
+    await publish({
+      type: 'shipment.status_changed',
+      actor,
+      entity: 'shipment',
+      entityId: id,
+      shipmentId: id,
+      summary: `Cancelled shipment ${s!.ref}: ${reason}`,
+      data: { ref: s!.ref, from: s!.status, to: 'cancelled' },
+      notify: [{ orgIds: orgs, type: 'milestone', title: `${s!.ref} was cancelled`, body: reason, link: `/shipments/${id}`, severity: 'warning' }],
+    });
+    return { ok: true };
+  });
 }
 
-export function reviewProvider(actor: Actor, shipmentIdOrRef: string, input: { provider_org_id: string; rating: number; on_time: boolean; comment?: string }) {
-  const { shipment } = requireShipmentOwner(shipmentIdOrRef, actor);
-  if (shipment.status !== 'delivered') throw badRequest('You can rate partners once the shipment is delivered');
-  if (!get('SELECT 1 FROM shipment_parties WHERE shipment_id = ? AND org_id = ?', shipment.id, input.provider_org_id)) {
-    throw badRequest('That organisation is not a partner on this shipment');
-  }
-  tx(() => {
-    run(
-      `INSERT INTO reviews (id, shipment_id, provider_org_id, exporter_org_id, rating, on_time, comment, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (shipment_id, provider_org_id) DO UPDATE SET rating = excluded.rating, on_time = excluded.on_time, comment = excluded.comment`,
-      newId('rev'),
-      shipment.id,
-      input.provider_org_id,
-      actor.orgId,
-      input.rating,
-      input.on_time,
-      input.comment ?? null,
-      now(),
-    );
-    // Roll the review into the provider's performance profile (feeds Smart Matching).
-    const agg = get<{ avg: number; n: number; ontime: number }>(
-      'SELECT AVG(rating) AS avg, COUNT(*) AS n, AVG(on_time) AS ontime FROM reviews WHERE provider_org_id = ?',
-      input.provider_org_id,
-    )!;
-    const base = get<{ rating: number; rating_count: number; on_time_rate: number }>(
-      'SELECT rating, rating_count, on_time_rate FROM provider_profiles WHERE org_id = ?',
-      input.provider_org_id,
-    );
-    if (base) {
-      // Blend with the seeded/imported baseline so a single review does not swing the score wildly.
-      const prior = Math.max(base.rating_count - agg.n, 0);
-      const rating = prior ? (base.rating * prior + agg.avg * agg.n) / (prior + agg.n) : agg.avg;
-      const onTime = (base.on_time_rate * 4 + agg.ontime) / 5;
-      run(
-        'UPDATE provider_profiles SET rating = ?, rating_count = ?, on_time_rate = ? WHERE org_id = ?',
-        Math.round(rating * 100) / 100,
-        prior + agg.n,
-        Math.round(onTime * 1000) / 1000,
-        input.provider_org_id,
-      );
-    }
+export async function closeShipment(actor: Actor, id: string) {
+  return tx(async () => {
+    const a = await getAccess(actor, id);
+    requireExporter(a);
+    const s = a.shipment;
+    ShipmentStatus.assert(s.status as never, 'closed');
+    await db().update(shipments).set({ status: 'closed', closedAt: new Date(), updatedAt: new Date(), version: s.version + 1 }).where(eq(shipments.id, id));
+    await publish({ type: 'shipment.status_changed', actor, entity: 'shipment', entityId: id, shipmentId: id, summary: `Closed shipment ${s.ref}`, data: { ref: s.ref, from: s.status, to: 'closed' } });
+    return { ok: true };
   });
-  publish({
-    type: 'review.created',
-    actor,
-    shipmentId: shipment.id,
-    summary: `Partner rated ${input.rating}★`,
-    audienceOrgIds: [input.provider_org_id],
-    notify: {
-      orgIds: [input.provider_org_id],
-      title: `${actor.orgName} rated you ${input.rating}★ for ${shipment.ref}`,
-      body: input.comment ?? null,
-      link: `/directory/${input.provider_org_id}`,
-      severity: input.rating >= 4 ? 'success' : 'warning',
-    },
-  });
-  return all('SELECT * FROM reviews WHERE shipment_id = ?', shipment.id);
 }
+
+export type { ShipmentRow };

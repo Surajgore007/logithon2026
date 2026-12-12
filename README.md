@@ -1,103 +1,112 @@
-# LogiConnect: digital logistics collaboration platform
+# Shipment Control Room
 
-LogiConnect is a single workspace where MSME exporters and their logistics partners work on the same shipment. Partners include freight forwarders, customs brokers (CHA), transporters, shipping lines, warehouses, insurers, inspection agencies and packers. It replaces the email, phone and WhatsApp chains used today with:
+A shared workspace for one Indian MSME exporter and the Customs Broker they appoint, one shipment at a time.
 
-- a shared shipment record
-- milestones, tasks and documents
-- realtime notifications
-- integration paths for partners with and without software
+- The **exporter** registers, enters the shipment once, uploads documents, checks the broker against an imported public registry snapshot and invites them.
+- The **Customs Broker** opens a secure, shipment-specific link without creating an account. They confirm a one-time email code, then:
+  - review the shared documents
+  - request information
+  - report customs progress (Shipping Bill, assessment, examination, queries, LEO) with evidence
 
-## Quick start
+Every action is recorded with who did it, when, and its source: *Entered by exporter*, *Broker reported* or *Document uploaded by broker*.
 
-Requires Node.js 22.5 or later (tested on 24). Nothing native is compiled; the database is the built-in `node:sqlite`.
+**What it is not:** it does not file Shipping Bills, connect to ICEGATE, issue or verify customs decisions, or replace the Customs Broker. Customs status is what the broker reports, labelled as such.
 
-```bash
-npm install          # installs server + client workspaces
-npm run dev          # API on :4000, web app on http://localhost:5173
-```
+## Run locally
 
-On first start the server seeds demo data. Every demo account uses the password `demo1234`:
-
-| Role | Login |
-|---|---|
-| Exporter (textiles, Tiruppur) | `priya@shreetextiles.in` |
-| Exporter (brassware, Moradabad) | `arjun@moradabadbrass.in` |
-| Exporter (engineering, Pune) | `neha@puneprecision.in` |
-| Freight forwarder | `ops@coromandel.example.in`, `ops@oceanic.example.in` |
-| Customs broker | `ops@chennaicha.example.in`, `ops@swift.example.in` |
-| Transporter | `ops@kaveri.example.in`, `ops@western.example.in` |
-| Platform admin | `admin@logiconnect.in` |
-
-There are also two demo integrations:
-
-- **Partner API key** (Swift Customs): `lck_demo_swift_customs_0000000000000001`
-- **Guest link** (border transporter on SHP-2026-0005): http://localhost:5173/guest/demo-transporter-link
-
-Other commands:
+Requires Node.js 22.5 or later (tested on 24). The database is embedded PGlite, so nothing else needs installing.
 
 ```bash
-npm run seed -- --reset   # wipe server/data and reseed
-npm run smoke             # end-to-end API test against a throwaway database (19 flows)
-npm run typecheck         # server + client
-npm run build && npm start  # production: the API serves client/dist on :4000
+npm install
+cp server/.env.example server/.env    # optional for development; defaults work
+npm run dev                           # API on :4000, web app on http://localhost:5173
 ```
 
-Configuration lives in `server/.env`; see [server/.env.example](server/.env.example).
+The app starts **empty**: no demo shipments, companies or brokers. Register an exporter account at `/register`.
 
-## How the solution maps to the problem statement
+Without `SMTP_URL`, nothing is emailed in development. Invitation links and one-time codes are written to the **development outbox** at `http://localhost:5173/dev-outbox`, which shows them so the broker flow can be tested. In production that page returns 404 and invitations are refused until SMTP is configured.
 
-| Requirement | Where it lives |
+### Import the Customs Broker registry
+
+```bash
+npm run registry:import -w server
+```
+
+This fetches the official public notice indexes of Mumbai Customs Zone-I and imports them into the database:
+- [CB Public Notices](https://mumbaicustomszone1.gov.in/notice/cbpublicnotice)
+- [CB Suspended/Prohibited](https://mumbaicustomszone1.gov.in/notice/CBSuspendedProhibited)
+
+For each source it stores the original page, its SHA-256, the retrieval time and the source URL. To import a page saved by hand:
+
+```bash
+npm run registry:import -w server -- --file page.html --url https://mumbaicustomszone1.gov.in/notice/cbpublicnotice --title "CB Public Notices" --retrieved 2026-12-12
+```
+
+Re-run it regularly. Lookups show "may be outdated" once the snapshot is older than `REGISTRY_STALE_DAYS` (30).
+
+### Checks
+
+```bash
+npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w web
+npm test                 # shared logic + server API tests (incl. 13 control-room security/flow checks)
+npm run build            # production web build
+```
+
+## How it works
+
+| Part | Where |
 |---|---|
-| **Service provider discovery** | Partner directory with filters (service, state, port, lane, cargo, mode, verified), provider profiles with capabilities, certifications, track record and reviews. Admins verify organisations (GSTIN/IEC) for the trust badge. |
-| **Digital service requests** | Exporters raise requests for any service category, either standalone or linked to a shipment. They can invite specific providers or open the request to the marketplace. Providers quote with line items, validity and terms, and can revise, withdraw or decline. Exporters compare quotes and award one. |
-| **Smart partner matching** | `server/src/modules/matching/engine.ts`. An explainable multi-factor ranking model combines service and mode fit, haversine distance to the origin, port and state coverage, trade-lane experience, cargo capability (DG, reefer, pharma…), performance (ratings, on-time rate, response time), trust (verification, certifications, tenure), and collaborative signals (wins on this lane by other exporters, past work with this exporter). Every score comes with reasons and warnings. Ratings exporters give after delivery feed back into the profile. |
-| **Collaborative shipment workspace** | Each shipment gets milestones from a mode template (sea, air or road), each owned by a partner role. Partners join the shipment, and awarding a quote auto-assigns that role's milestones as tasks. The workspace also has party management, coverage gaps, progress tracking and a full audit trail. |
-| **Document connectivity** | A per-mode required-document checklist shows who owes what. Documents can be shared with all parties or restricted to chosen partners. Each upload is versioned with a SHA-256 fingerprint, and exporters approve or reject them with a reason. |
-| **Status & milestone updates** | Partners update the milestones they own, acknowledge, start, complete or block tasks, upload documents and raise queries. Completing a task completes its milestone, and shipment status is derived from milestones. |
-| **Communication & notifications** | A channel per shipment, Q&A threads per request, direct messages, and *queries* that stay open until resolved. In-app notifications arrive over websockets, and outbound channels (email/WhatsApp) are pluggable. A scheduler raises de-duplicated reminders and exceptions: unacknowledged tasks, tasks due soon or overdue, delayed milestones, missing documents near departure, expiring quotes, and unawarded requests. |
-| **API & system connectivity** | A partner REST API (`/api/v1`) with scoped API keys and HMAC-signed webhooks with retries and a delivery log. CSV imports for shipments, milestones, tasks and providers recognise header aliases (so Tally or Excel exports map automatically) and support dry-run validation. Partners with no system get **secure guest links** to acknowledge, update and upload from a phone without an account. |
+| Shared vocabulary and validation (Zod): fields, document types, milestones, registry texts | `shared/src/controlroom.ts` |
+| Exporter API `/api/cr/*`, broker access `/api/broker-access/*`, broker API `/api/broker/*`, signed files `/api/files/:token` | `server/src/modules/controlroom/routes.ts` |
+| Business rules: shipments, versioning, documents, milestones, requests, timeline | `server/src/modules/controlroom/service.ts` |
+| Invitation, one-time code, broker session | `server/src/modules/controlroom/broker-access.ts` |
+| Registry import, notice classification, licence lookup | `server/src/modules/controlroom/registry.ts`, `server/src/scripts/registry-import.ts` |
+| Tables (additive migration) | `server/drizzle/0001_control_room.sql` |
+| Exporter portal and broker workspace | `web/src/pages/exporter`, `web/src/pages/broker`, `web/src/components/shipment.tsx` |
 
-## Architecture
+Stack: Express 5 + Drizzle (PGlite in development, PostgreSQL via `DATABASE_URL` in production), React 19 + Vite + Tailwind + TanStack Query. The browser polls every 15 seconds, so each side sees the other's updates without reloading.
 
-```
-shared/constants.ts        domain vocabulary (categories, modes, milestone templates, doc rules, lanes, ports)
-server/src
-  main.ts → server.ts      boot: schema, optional seed, HTTP + Socket.IO, scheduler
-  app.ts                   Express app, route mounting, static client in production
-  config.ts                env configuration
-  db/                      node:sqlite wrapper (tx, afterCommit, helpers), schema + migrations, seed
-  lib/
-    actor.ts               the Actor every service call runs as (ui | api | import | guest | system)
-    auth.ts                JWT for users, API keys for systems, scopes
-    events.ts              domain event bus → activity log, notifications, realtime, webhooks
-    realtime.ts            Socket.IO rooms (user:, org:)
-    channels.ts            pluggable outbound notification channels
-    csv.ts, http.ts, errors.ts
-  modules/<domain>/
-    service.ts             business rules and authorisation (no HTTP here)
-    routes.ts              thin HTTP layer: zod validation → service call
-  modules/integrations/    api keys, webhooks, imports, guest links, public API v1
-  jobs/scheduler.ts        reminder & exception rules
-  scripts/smoke.ts         end-to-end test
-client/src
-  context/                 auth session, realtime socket (events, toasts, unread badge)
-  hooks/useApi.ts          fetch + auto-refresh on matching realtime events
-  components/              UI kit, layout, chat, task list, provider card
-  pages/                   dashboard, directory, requests, shipments workspace, tasks, messages, integrations, settings, admin, guest
-```
+### Security model
+- **Exporters.** Access token in memory only, plus an HttpOnly, SameSite=Strict refresh cookie. Every query is scoped to the exporter's company, and other companies' shipments return 404.
+- **Invitations.** A 32-byte random token, of which only the SHA-256 is stored. It is bound to one shipment, one assignment and one email address, with a 7-day expiry. Revoking it, or issuing a new one, invalidates the old links. The token travels in the URL fragment, so it is never sent to the server in a request line. The page moves it to sessionStorage and removes it from the address bar.
+- **Broker sign-in.** First use requires a 6-digit code emailed to the invited address. Only its hash is stored, it lasts 10 minutes and allows 5 attempts. After that the broker gets an HttpOnly session cookie (12 h) that is re-checked against revocation on every request. No shipment data is returned before the code is verified.
+- **Brokers see only** the shipment on their invitation and the documents the exporter marked as shared. They cannot use exporter endpoints.
+- **Files** are in private storage. The server issues a download link only after re-checking access. The link is HMAC-signed, valid for 5 minutes and bound to the same user or broker session. Files are served with `no-store`, `nosniff`, a CSP sandbox and an attachment filename. File type is checked by magic bytes against the extension, and size is limited. Checksums are stored. Replaced files are kept as earlier versions, never overwritten. Signed-link tokens are redacted from request logs.
+- The `shipment_events` table has a database trigger that rejects UPDATE and DELETE.
+- Rate limits apply to login, invitation and code endpoints and to registry lookups. Every state-changing call requires a CSRF header, and security headers are set via helmet.
 
-### Design decisions you can build on
+## Customs Broker registry: what the data is
 
-- **One service layer, many entry points.** The web UI, partner API, CSV imports, guest links and scheduler all call the same service functions with an `Actor`. Permissions, audit trail, notifications and webhooks therefore behave the same however a change arrives. To add a new channel (an EDI or email-parsing gateway, a WhatsApp bot), construct an `Actor` with a new `source` and call the services.
-- **Event bus with after-commit fan-out.** Services call `publish()`. Side effects run only after the database transaction commits, so a rolled-back change never sends a notification or webhook. Subscribing new behaviour (e.g. analytics, SLA tracking) means extending `lib/events.ts`.
-- **Realtime as invalidation.** Sockets carry small "changed" events and screens refetch over REST. Authorisation stays in one place, and the client stays simple.
-- **Swappable pieces.** `matching/engine.ts` keeps its weights in one table, ready to replace with a trained model on quote-acceptance data. `lib/channels.ts` takes SMTP or WhatsApp Business adapters. Moving to Postgres means swapping `db/index.ts` (`all/get/run/tx`) plus the few SQLite JSON queries (`json_each`). Webhook retries use timers, and a durable queue (BullMQ, SQS) can replace them.
-- **Data model.** organizations, provider_profiles, users, shipments, shipment_parties, milestones, tasks, documents (+ document_shares, versioned via group_id), service_requests, request_invites, quotes, conversations, messages, notifications, activity, reviews, api_keys, webhooks, webhook_deliveries, imports, guest_links. See `server/src/db/schema.ts`.
+- **Source.** Mumbai Customs Zone-I publishes **no machine-readable master list** of brokers; its "List of CB" page holds only a few notices. The registry is therefore built from the **titles of dated public notices** (suspension, continuation, revocation of suspension, validity extension, show-cause, adjudication, and so on).
+- **What was imported during development** (one scratch database, 12 Dec 2026):
+  - 351 notice rows from the two indexes above
+  - **104 distinct licence numbers**
+  - latest notice dated 07 Dec 2026
+- **Notices without a licence number.** 213 notice titles give no licence number. They are kept with status `needs_review` and shown only as "matched by name only".
+- **Manual review.** None has been done.
+- **Not parsed.** The notice PDFs themselves are not parsed; only the index titles are.
+- **CBLMS** requires name and PAN plus a CAPTCHA, so it is not used.
+- **How results are worded.**
+  - A match is shown as *"Registry record matched – snapshot dated …"* with the required disclaimer, never as "verified".
+  - A show-cause notice is not treated as a suspension.
+  - The absence of an adverse notice is not presented as proof that a licence is active.
+  - "No match" never means invalid.
+  - The exporter must acknowledge any non-match or adverse result before assigning the broker, and that acknowledgement is recorded.
 
-## Suggested next steps
+## Before a real MSME uses it (production blockers)
 
-- Email/WhatsApp delivery adapters in `lib/channels.ts`, plus per-user notification preferences.
-- Connectors for ICEGATE (shipping bill / LEO status), carrier track & trace APIs, and e-way bill, pushing into `updateMilestone` with `source: 'api'`.
-- Object storage (S3/GCS) for documents behind `documents/service.ts`, plus virus scanning.
-- Password reset and invitations by email, SSO, and fine-grained roles within an organisation.
-- Rate-card based instant quotes, and analytics on lane costs and partner SLA performance.
+1. **SMTP**: set `SMTP_URL` and `MAIL_FROM`. Without email, brokers cannot receive codes; production refuses invitations.
+2. **PostgreSQL**: set `DATABASE_URL` to a managed database with automated daily backups and point-in-time recovery. Migrations run on startup; roll back by restoring a backup, because migrations are additive.
+3. **Private object storage**: set the `S3_*` variables for a bucket that blocks public access, with versioning and lifecycle backups. Local disk is for development only.
+4. **HTTPS domain**: set `NODE_ENV=production`, `PUBLIC_URL` and `CORS_ORIGINS`, and serve behind TLS so that cookies are `Secure`.
+5. **`JWT_SECRET`**: at least 32 random characters. The server refuses to start in production without it.
+6. **Registry**: run `registry:import` on the production database and schedule it (for example weekly). Decide who reviews the 213 `needs_review` notices.
+7. **Malware scanning**: set `CLAMAV_HOST`, or accept and disclose that files are "not scanned".
+8. **Legal review**: of the privacy notice and of your data-retention and deletion process. No DPDP compliance is claimed.
+9. **Operations**: monitoring of `/healthz` and `/readyz`, log shipping (structured JSON logs without document contents or tokens), and someone to answer support requests.
+
+## Repository notes
+
+- The earlier marketplace modules (directory, quotes, Team Builder, partner API) are still in `server/src/modules`. They are **not mounted** in the pilot (see `server/src/app.ts`). `AUDIT.md` and `PLAN.md` describe that earlier phase.
+- `npm run seed -w server` loads clearly marked demo marketplace data into a database. It never runs automatically (`AUTO_SEED` is off by default and ignored in production), and demo logins are blocked in production. Do not run it against a database holding real users.
+- `server/data/` may contain databases from earlier development runs (the old LogiConnect SQLite file and a PGlite folder possibly holding demo marketplace records). They were not deleted. Inspect them and remove them yourself if they hold nothing you need; they are git-ignored.

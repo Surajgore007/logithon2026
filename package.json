@@ -1,21 +1,34 @@
 {
-  "name": "logiconnect",
-  "version": "1.0.0",
+  "name": "softlink",
+  "version": "2.0.0",
   "private": true,
-  "description": "LogiConnect - digital logistics collaboration platform connecting MSME exporters with logistics service providers",
+  "description": "Softlink – one shared workspace for MSME exporters and their logistics partners",
   "workspaces": [
+    "shared",
     "server",
-    "client"
+    "web"
   ],
   "scripts": {
-    "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
     "seed": "npm run seed -w server --",
-    "build": "npm run build -w client",
+    "db:generate": "npm run db:generate -w server",
+    "db:migrate": "npm run db:migrate -w server",
+    "build": "npm run build -w web",
     "start": "npm run start -w server",
-    "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
-    "smoke": "npm run smoke -w server"
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w web",
+    "lint": "eslint .",
+    "test": "npm run test -w shared && npm run test -w server",
+    "e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "^1.66.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -4,3 +4,10 @@ server/data/
 server/.env
 *.log
 .DS_Store
+web/dist/
+server/dist/
+*.env
+.env.*
+!.env.example
+playwright-report/
+test-results/
