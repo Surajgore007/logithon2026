@@ -9,3 +9,4 @@ export * from './schemas';
 export * from './notifications';
 export * from './controlroom';
 export * from './transport';
+export * from './warehouse';

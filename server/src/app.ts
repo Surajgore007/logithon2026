@@ -19,6 +19,7 @@ import { scannerMode } from './platform/scanner';
 import { storage } from './platform/storage';
 import { authRouter } from './modules/auth/routes';
 import { transportAccessRouter, transporterRouter } from './modules/controlroom/transport-routes';
+import { warehouseAccessRouter, warehouseRouter } from './modules/controlroom/warehouse-routes';
 import { brokerAccessRouter, brokerRouter, exporterRouter, filesRouter, infoRouter } from './modules/controlroom/routes';
 
 export function buildApp() {
@@ -93,6 +94,8 @@ export function buildApp() {
   app.use('/api/broker', brokerRouter);
   app.use('/api/transport-access', transportAccessRouter);
   app.use('/api/transport', transporterRouter);
+  app.use('/api/warehouse-access', warehouseAccessRouter);
+  app.use('/api/warehouse', warehouseRouter);
   app.use('/api/files', filesRouter);
   app.use('/api/platform', infoRouter);
 

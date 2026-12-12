@@ -11,6 +11,7 @@ import { Badge, Button, Card, ErrorState, Modal, Notice, Spinner, useToast } fro
 import { CustomsProgress, DocumentsPanel, milestoneTone, modeLabel, RequestsPanel, ShipmentFacts, Timeline } from '@/components/shipment';
 import { BrokerSection } from './BrokerSection';
 import { TransportSection } from './TransportSection';
+import { WarehouseSection } from './WarehouseSection';
 
 const STATUS: Record<string, ['neutral' | 'info' | 'success', string]> = { draft: ['neutral', 'Draft'], active: ['info', 'Active'], completed: ['success', 'Completed'] };
 
@@ -118,6 +119,7 @@ export function ControlRoom() {
       </div>
       {s.status !== 'draft' && <RequestsPanel viewer="exporter" detail={d} />}
       {s.status !== 'cancelled' && <TransportSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
+      {s.status !== 'cancelled' && <WarehouseSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
       {s.status !== 'draft' && <Timeline viewer="exporter" detail={d} />}
     </div>
   );

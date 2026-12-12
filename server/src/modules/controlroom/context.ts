@@ -16,10 +16,11 @@ export type Principal =
 /** A signed-in road transporter user. Kept outside Principal: transporters never use the exporter/broker code paths. */
 /** Transporter: no account – a restricted session from a magic link, bound to one transport assignment. */
 export type TransporterPrincipal = { type: 'transporter'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
-export type Actor = Principal | TransporterPrincipal;
+export type WarehousePrincipal = { type: 'warehouse'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
+export type Actor = Principal | TransporterPrincipal | WarehousePrincipal;
 
 export const actorLabel = (p: Actor) => (p.type === 'broker' ? `${p.name}, ${p.businessName}` : `${p.name} (${p.orgName})`);
-export const actorRole = (p: Actor) => ({ exporter: 'Exporter', broker: 'Customs Broker', transporter: 'Transporter' })[p.type];
+export const actorRole = (p: Actor) => ({ exporter: 'Exporter', broker: 'Customs Broker', transporter: 'Transporter', warehouse: 'Warehouse / CFS' })[p.type];
 
 export type ShipmentRow = typeof exportShipments.$inferSelect;
 
@@ -54,7 +55,17 @@ export interface EventInput {
   shipmentId: string;
   eventType: string;
   summary: string;
-  source: 'exporter_entered' | 'broker_reported' | 'broker_document' | 'system' | 'transporter_reported' | 'transporter_evidence' | 'receiving_party_ack';
+  source:
+    | 'exporter_entered'
+    | 'broker_reported'
+    | 'broker_document'
+    | 'system'
+    | 'transporter_reported'
+    | 'transporter_evidence'
+    | 'receiving_party_ack'
+    | 'warehouse_reported'
+    | 'warehouse_evidence'
+    | 'handover_disputed';
   /** When the reported event actually happened, if different from when it was recorded. */
   occurredAt?: Date | null;
   prevValue?: unknown;

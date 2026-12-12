@@ -28,6 +28,9 @@ export const sourceLabel = (s: string, actorType?: string) => {
   if (s === 'broker_document') return 'Document uploaded by broker';
   if (s === 'transporter_reported') return 'Transporter reported';
   if (s === 'transporter_evidence') return 'Evidence attached by transporter';
+  if (s === 'warehouse_reported') return 'Warehouse reported';
+  if (s === 'warehouse_evidence') return 'Evidence attached by warehouse';
+  if (s === 'handover_disputed') return 'Handover disputed';
   if (s === 'receiving_party_ack') return 'Receiving party acknowledged';
   if (s === 'system' || actorType === 'system') return 'System';
   return 'Entered by exporter';
@@ -272,6 +275,11 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
     onSuccess: () => invalidate(),
     onError: (e) => toast.error(e),
   });
+  const shareW = useMutation({
+    mutationFn: (d: Doc) => api(`/cr/documents/${d.id}/warehouse-sharing`, { method: 'PATCH', body: { shared: !d.sharedWithWarehouse } }),
+    onSuccess: () => invalidate(),
+    onError: (e) => toast.error(e),
+  });
   return (
     <Card
       id="documents"
@@ -307,8 +315,10 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                       <Badge tone={docTone(d.status)}>{(CR_DOC_STATUSES as Record<string, string>)[d.status] ?? d.status}</Badge>
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && (d.sharedWithBroker ? <Badge tone="info">Shared with broker</Badge> : <Badge>Private</Badge>)}
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithTransporter && <Badge tone="info">Shared with transporter</Badge>}
+                      {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithWarehouse && <Badge tone="info">Shared with warehouse</Badge>}
                       {d.uploaderType === 'broker' && <Badge tone="info">Uploaded by broker</Badge>}
                       {d.uploaderType === 'transporter' && <Badge tone="info">Uploaded by transporter</Badge>}
+                      {d.uploaderType === 'warehouse' && <Badge tone="info">Uploaded by warehouse</Badge>}
                       {viewer === 'exporter' && d.uploaderType === 'transporter' && d.sharedWithBroker && <Badge tone="info">Shared with broker</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs break-all text-slate-500">
@@ -357,9 +367,14 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                       </Button>
                     )}
                     {viewer === 'exporter' && d.uploaderType === 'exporter' && (
-                      <Button size="sm" variant="ghost" loading={shareT.isPending && shareT.variables?.id === d.id} onClick={() => shareT.mutate(d)}>
-                        {d.sharedWithTransporter ? 'Stop sharing with transporter' : 'Share with transporter'}
-                      </Button>
+                      <>
+                        <Button size="sm" variant="ghost" loading={shareT.isPending && shareT.variables?.id === d.id} onClick={() => shareT.mutate(d)}>
+                          {d.sharedWithTransporter ? 'Stop sharing with transporter' : 'Share with transporter'}
+                        </Button>
+                        <Button size="sm" variant="ghost" loading={shareW.isPending && shareW.variables?.id === d.id} onClick={() => shareW.mutate(d)}>
+                          {d.sharedWithWarehouse ? 'Stop sharing with warehouse' : 'Share with warehouse'}
+                        </Button>
+                      </>
                     )}
                     {viewer === 'broker' && d.uploaderType === 'exporter' && (
                       <Button size="sm" onClick={() => setReview(d)}>

@@ -29,6 +29,13 @@
       "when": 1797096574904,
       "tag": "0003_transporter_magic_link",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0004_warehouse_cfs",
+      "breakpoints": true
     }
   ]
 }

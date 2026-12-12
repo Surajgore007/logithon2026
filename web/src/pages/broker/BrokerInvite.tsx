@@ -9,6 +9,7 @@ import { Button, Field, Input, Notice, Spinner } from '@/components/ui';
 const KINDS = {
   broker: { key: 'broker-invite-token', path: '/invite', api: '/broker-access', home: '/broker', title: 'Customs Broker workspace' },
   transporter: { key: 'transport-invite-token', path: '/transport-invite', api: '/transport-access', home: '/transport', title: 'Transporter workspace' },
+  warehouse: { key: 'warehouse-invite-token', path: '/warehouse-invite', api: '/warehouse-access', home: '/warehouse', title: 'Warehouse / CFS workspace' },
 } as const;
 type Kind = keyof typeof KINDS;
 
@@ -77,7 +78,9 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
         {open.data && (
           <div className="space-y-4">
             <div>
-              <h1 className="text-lg font-semibold text-slate-900">{kind === 'broker' ? 'You have been invited to a shipment' : 'You have a transport request'}</h1>
+              <h1 className="text-lg font-semibold text-slate-900">
+                {kind === 'broker' ? 'You have been invited to a shipment' : kind === 'warehouse' ? 'You have a Warehouse / CFS assignment' : 'You have a transport request'}
+              </h1>
               <p className="mt-1 text-sm text-slate-600">
                 To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>. The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
               </p>

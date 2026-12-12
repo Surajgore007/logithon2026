@@ -57,8 +57,9 @@ export interface Doc {
   mime: string;
   sizeBytes: number;
   sha256: string;
-  uploaderType: 'exporter' | 'broker' | 'transporter';
+  uploaderType: 'exporter' | 'broker' | 'transporter' | 'warehouse';
   sharedWithTransporter?: boolean;
+  sharedWithWarehouse?: boolean;
   uploaderName: string;
   sharedWithBroker: boolean;
   status: string;

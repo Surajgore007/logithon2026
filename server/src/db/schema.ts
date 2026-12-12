@@ -848,7 +848,9 @@ export const crDocuments = pgTable('cr_documents', {
   uploaderName: text('uploader_name').notNull(),
   sharedWithBroker: boolean('shared_with_broker').notNull().default(false),
   sharedWithTransporter: boolean('shared_with_transporter').notNull().default(false),
+  sharedWithWarehouse: boolean('shared_with_warehouse').notNull().default(false),
   transportAssignmentId: text('transport_assignment_id'),
+  warehouseAssignmentId: text('warehouse_assignment_id'),
   status: text('status').notNull().default('uploaded'), // uploaded | awaiting_review | reviewed | correction_requested | accepted | superseded
   statusNote: text('status_note'),
   statusBy: text('status_by'),
@@ -1227,3 +1229,112 @@ export const transportMessages = pgTable('transport_messages', {
   body: text('body').notNull(),
   createdAt: created(),
 }, (t) => [index('tmsg_asg_idx').on(t.assignmentId)]);
+
+// ── Warehouse / CFS Partner Workspace ────────────────────────────────────
+
+export const warehouseAssignments = pgTable('warehouse_assignments', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  exporterOrgId: text('exporter_org_id').notNull().references(() => organizations.id),
+  status: text('status').notNull().default('invited'), // invited | awaiting_response | accepted | rejected | withdrawn | expired | cancelled | completed
+  facilityName: text('facility_name').notNull(),
+  contactName: text('contact_name').notNull(),
+  email: text('email').notNull(),
+  mobile: text('mobile'),
+  facilityAddress: text('facility_address').notNull(),
+  expectedArrivalDate: text('expected_arrival_date'),
+  expectedPackages: integer('expected_packages'),
+  responsibility: text('responsibility').notNull().default('both'), // staging | stuffing | both | receiving_only
+  stuffingLocation: text('stuffing_location').notNull().default('cfs'), // cfs | factory | not_applicable
+  handlingInstructions: text('handling_instructions'),
+  responseNote: text('response_note'),
+  respondedByName: text('responded_by_name'),
+  respondedAt: ts('responded_at'),
+  closedReason: text('closed_reason'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [index('wasg_shp_idx').on(t.shipmentId), index('wasg_org_idx').on(t.exporterOrgId)]);
+
+export const warehouseInvitations = pgTable('warehouse_invitations', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => warehouseAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  email: text('email').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  delivery: text('delivery').notNull(), // email_sent | email_failed | dev_outbox | link_copied
+  expiresAt: ts('expires_at').notNull(),
+  firstOpenedAt: ts('first_opened_at'),
+  otpHash: text('otp_hash'),
+  otpExpiresAt: ts('otp_expires_at'),
+  otpAttempts: integer('otp_attempts').notNull().default(0),
+  otpSentAt: ts('otp_sent_at'),
+  firstAcceptedAt: ts('first_accepted_at'),
+  revokedAt: ts('revoked_at'),
+  linkSharedAt: ts('link_shared_at'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('winv_token_uq').on(t.tokenHash), index('winv_asg_idx').on(t.assignmentId)]);
+
+export const warehouseSessions = pgTable('warehouse_sessions', {
+  id: text('id').primaryKey(),
+  invitationId: text('invitation_id').notNull().references(() => warehouseInvitations.id),
+  assignmentId: text('assignment_id').notNull().references(() => warehouseAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastSeenAt: ts('last_seen_at'),
+  ip: text('ip'),
+  userAgent: text('user_agent'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('wsess_token_uq').on(t.tokenHash)]);
+
+export const warehouseMilestones = pgTable('warehouse_milestones', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => warehouseAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  type: text('type').notNull(),
+  occurredAt: ts('occurred_at').notNull(),
+  recordedAt: created(),
+  packagesConfirmed: integer('packages_confirmed'),
+  discrepancyCount: integer('discrepancy_count'),
+  condition: text('condition'),
+  containerNo: text('container_no'),
+  sealNo: text('seal_no'),
+  remarks: text('remarks'),
+  documentId: text('document_id'),
+  idempotencyKey: text('idempotency_key'),
+  source: text('source').notNull(), // warehouse_reported | warehouse_evidence
+  recordedByName: text('recorded_by_name').notNull(),
+}, (t) => [index('wms_asg_idx').on(t.assignmentId)]);
+
+export const warehouseHandovers = pgTable('warehouse_handovers', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => warehouseAssignments.id),
+  receiverName: text('receiver_name').notNull(),
+  receiverOrg: text('receiver_org'),
+  handedAt: ts('handed_at').notNull(),
+  packages: integer('packages'),
+  condition: text('condition'),
+  containerNo: text('container_no'),
+  sealNo: text('seal_no'),
+  remarks: text('remarks'),
+  documentId: text('document_id'),
+  recordedByName: text('recorded_by_name').notNull(),
+  ackStatus: text('ack_status').notNull().default('awaiting'), // awaiting | acknowledged | disputed | resolved
+  ackByName: text('ack_by_name'),
+  ackAt: ts('ack_at'),
+  ackNote: text('ack_note'),
+  createdAt: created(),
+}, (t) => [index('whand_asg_idx').on(t.assignmentId)]);
+
+export const warehouseMessages = pgTable('warehouse_messages', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => warehouseAssignments.id),
+  kind: text('kind').notNull().default('message'), // message | clarification
+  authorType: text('author_type').notNull(),
+  authorName: text('author_name').notNull(),
+  body: text('body').notNull(),
+  createdAt: created(),
+}, (t) => [index('wmsg_asg_idx').on(t.assignmentId)]);
