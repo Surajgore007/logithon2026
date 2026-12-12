@@ -112,3 +112,19 @@ export function aiParseIntent(text: string) {
     text,
   );
 }
+
+export const ReadinessSummarySchema = z.object({
+  status: z.enum(['ready_for_broker', 'needs_attention']),
+  summary: z.string(),
+  gaps: z.array(z.string()).max(5),
+  nextStep: z.string(),
+});
+export type AiReadinessSummary = z.infer<typeof ReadinessSummarySchema>;
+
+export function aiReadinessSummary(snapshot: Record<string, unknown>) {
+  return structured(
+    ReadinessSummarySchema,
+    'You review an Indian export shipment draft/record before customs broker review. Never claim customs compliance or guarantee clearance. Return JSON with exact keys: status ("ready_for_broker"|"needs_attention"), summary (1-2 short plain sentences), gaps (array of up to 5 concrete missing items or risks), nextStep (1 concrete action for the exporter).',
+    JSON.stringify(snapshot),
+  );
+}

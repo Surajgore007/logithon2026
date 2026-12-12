@@ -5,7 +5,7 @@ import { CR_CURRENCIES, CR_FIELD_GROUPS, CR_INCOTERMS, CR_MODES, CR_PACKAGE_TYPE
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { currencyDigits, todayIso } from '@/lib/format';
 import type { Shipment, ShipmentDetail } from '@/lib/types';
-import { Badge, Button, Card, ErrorState, Field, Input, Notice, PageHeader, Select, Spinner, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, cx, ErrorState, Field, Input, Notice, PageHeader, Select, Spinner, Textarea, useToast } from '@/components/ui';
 
 type FormState = Record<string, string | boolean>;
 
@@ -84,6 +84,8 @@ export function ShipmentForm() {
   const [f, setF] = useState<FormState>(() => fromShipment());
   const [loadedVersion, setLoadedVersion] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [step, setStep] = useState(0);
+  const STEPS = ['Basics & Route', 'Cargo', 'Trade Terms', 'Documents & Save'] as const;
   useEffect(() => {
     if (q.data && loadedVersion === null) {
       setF(fromShipment(q.data.shipment));
@@ -173,7 +175,27 @@ export function ShipmentForm() {
           </Notice>
         )}
 
-        <Section letter="A" title="Shipment identity" note="A unique shipment reference is generated automatically.">
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Shipment sections">
+          {STEPS.map((label, idx) => (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={step === idx}
+              onClick={() => setStep(idx)}
+              className={cx(
+                'rounded-full border px-3 py-1 text-xs font-medium',
+                step === idx ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+              )}
+            >
+              {idx + 1}. {label}
+            </button>
+          ))}
+        </div>
+
+        {step === 0 && (
+          <>
+            <Section letter="A" title="Shipment identity" note="A unique shipment reference is generated automatically.">
           {editing && (
             <Field label="Shipment reference">{(fid) => <Input id={fid} value={s?.ref ?? ''} disabled />}</Field>
           )}
@@ -192,8 +214,11 @@ export function ShipmentForm() {
           {txt('cargoReadyDate', 'Expected cargo-ready date', { type: 'date' })}
           {txt('targetShipDate', 'Target shipment date', { type: 'date' })}
         </Section>
+          </>
+        )}
 
-        <Section letter="C" title="Cargo information">
+        {step === 1 && (
+          <Section letter="C" title="Cargo information">
           <Field label="Goods description" required className="sm:col-span-2">
             {(fid) => (
               <div className="space-y-1">
@@ -237,16 +262,21 @@ export function ShipmentForm() {
           {txt('invoiceDate', 'Invoice date', { type: 'date', max: todayIso() })}
           {txt('goodsOriginCountry', 'Country of origin of goods', { maxLength: 80 }, 'If different from the country of dispatch.')}
         </Section>
+        )}
 
-        <Section letter="D" title="Trade terms" note="Who pays for what depends on your contract with the buyer and the agreed Incoterms rule.">
+        {step === 2 && (
+          <Section letter="D" title="Trade terms" note="Who pays for what depends on your contract with the buyer and the agreed Incoterms rule.">
           {sel('incoterm', 'Incoterms rule', CR_INCOTERMS)}
           {txt('incotermPlace', 'Named place / port for the Incoterm', { maxLength: 120, placeholder: 'e.g. FOB Nhava Sheva' })}
           <Field label="Other relevant trade terms" className="sm:col-span-2">
             {(fid) => <Textarea id={fid} value={String(f.otherTerms ?? '')} onChange={set('otherTerms')} maxLength={1000} placeholder="Payment terms or other details your broker should know (optional)." />}
           </Field>
         </Section>
+        )}
 
-        <Card title="E. Shipment documents">
+        {step === 3 && (
+          <>
+            <Card title="E. Shipment documents">
           <p className="text-sm text-slate-600">
             {editing ? (
               <>Upload and manage documents on the <Link className="underline" to={`/shipments/${id}#documents`}>shipment page</Link>.</>
@@ -286,6 +316,28 @@ export function ShipmentForm() {
             </Button>
           </div>
         </Card>
+          </>
+        )}
+
+        {step < 3 && (
+          <div className="flex items-center justify-between border-t border-slate-200 pt-4">
+            <div className="flex gap-2">
+              {step > 0 && (
+                <Button variant="secondary" onClick={() => setStep((s) => s - 1)}>
+                  Back
+                </Button>
+              )}
+              {isDraft && (
+                <Button type="submit" variant="ghost" loading={save.isPending && save.variables === false}>
+                  Save draft
+                </Button>
+              )}
+            </div>
+            <Button onClick={() => setStep((s) => s + 1)}>
+              Next: {STEPS[step + 1]}
+            </Button>
+          </div>
+        )}
       </form>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Pencil, Sparkles } from 'lucide-react';
 import { CR_FIELD_LABELS } from '@softlink/shared';
 import { api, errorMessage } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
@@ -105,6 +105,7 @@ export function ControlRoom() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-5">
+          <ReadinessCard detail={d} />
           <Card title="Shipment information" actions={<Link to={`/shipments/${s.id}/edit`} className="text-xs underline">Edit</Link>}>
             <ShipmentFacts s={s} />
           </Card>
@@ -119,6 +120,72 @@ export function ControlRoom() {
       {s.status !== 'cancelled' && <TransportSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
       {s.status !== 'draft' && <Timeline viewer="exporter" detail={d} />}
     </div>
+  );
+}
+
+function ReadinessCard({ detail }: { detail: ShipmentDetail }) {
+  const s = detail.shipment;
+  const docs = detail.documents;
+  const hasDoc = (type: string) => docs.some((d) => d.docType === type);
+  const checks = [
+    { label: 'Commercial invoice uploaded', ok: hasDoc('commercial_invoice') },
+    { label: 'Packing list uploaded', ok: hasDoc('packing_list') },
+    { label: 'Destination country entered', ok: !!s.destCountry },
+    { label: 'Transport mode selected', ok: !!s.mode },
+    { label: s.hsNeedsConfirmation ? 'HS code flagged for broker confirmation' : 'HS code entered', ok: !!s.hsCode || !!s.hsNeedsConfirmation },
+    { label: 'Port / airport of loading entered', ok: !!s.loadingPort },
+  ];
+  const ready = checks.filter((c) => c.ok).length;
+  const ai = useMutation({
+    mutationFn: () =>
+      api<{ ai: { status: string; summary: string; gaps: string[]; nextStep: string } | null; mode: string }>(
+        `/cr/shipments/${s.id}/ai-readiness`,
+        { method: 'POST' },
+      ),
+  });
+  return (
+    <Card
+      title="Shipment readiness"
+      actions={
+        <div className="flex items-center gap-2">
+          <Badge tone={ready === checks.length ? 'success' : 'warning'}>
+            {ready} / {checks.length}
+          </Badge>
+          <Button variant="secondary" onClick={() => ai.mutate()} loading={ai.isPending}>
+            <Sparkles className="size-3.5" /> AI check
+          </Button>
+        </div>
+      }
+    >
+      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="h-full bg-slate-900 transition-all" style={{ width: `${Math.round((ready / checks.length) * 100)}%` }} />
+      </div>
+      <ul className="space-y-1.5 text-sm">
+        {checks.map((c) => (
+          <li key={c.label} className="flex items-center gap-2">
+            {c.ok ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <AlertCircle className="size-4 shrink-0 text-amber-600" />}
+            <span className={c.ok ? 'text-slate-700' : 'font-medium text-slate-900'}>{c.label}</span>
+          </li>
+        ))}
+      </ul>
+      {ai.data?.ai && (
+        <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+          <p className="font-semibold text-slate-900">AI readiness summary ({ai.data.mode})</p>
+          <p className="mt-1">{ai.data.ai.summary}</p>
+          {ai.data.ai.gaps.length > 0 && (
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+              {ai.data.ai.gaps.map((g) => (
+                <li key={g}>{g}</li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1.5 font-medium text-slate-900">Next: {ai.data.ai.nextStep}</p>
+          <p className="mt-1 text-[11px] text-slate-500">AI suggestion only – does not verify customs compliance or guarantee clearance.</p>
+        </div>
+      )}
+      {ai.isError && <p className="mt-2 text-xs text-red-700">{errorMessage(ai.error)}</p>}
+      <p className="mt-3 text-[11px] text-slate-500">Reflects actual shipment fields and uploaded documents. Does not claim customs compliance.</p>
+    </Card>
   );
 }
 

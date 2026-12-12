@@ -7,6 +7,7 @@ import {
   docReviewSchema, requestReplySchema, requestStatusSchema,
 } from '@softlink/shared';
 import { config } from '../../config';
+import { aiMode, aiReadinessSummary } from '../../platform/ai';
 import { db, tx } from '../../db/client';
 import { organizations, outbox, users } from '../../db/schema';
 import { badRequest, forbidden } from '../../lib/errors';
@@ -71,6 +72,35 @@ exporterRouter.get('/shipments/:id', async (req, res) => res.json(await svc.ship
 exporterRouter.patch('/shipments/:id', async (req, res) => res.json(await svc.updateShipment(P(req), param(req, 'id'), parse(crShipmentPatch, req.body))));
 exporterRouter.post('/shipments/:id/activate', async (req, res) => res.json(await svc.activateShipment(P(req), param(req, 'id'))));
 exporterRouter.post('/shipments/:id/discard', async (req, res) => res.json(await svc.discardDraft(P(req), param(req, 'id'))));
+exporterRouter.post('/shipments/:id/ai-readiness', async (req, res) => {
+  const detail = await svc.shipmentDetail(P(req), param(req, 'id'));
+  const s = detail.shipment;
+  const snapshot = {
+    status: s.status,
+    mode: s.mode,
+    originCountry: s.originCountry,
+    destCountry: s.destCountry,
+    loadingPort: s.loadingPort,
+    destPort: s.destPort,
+    goodsDescription: s.goodsDescription,
+    hsCode: s.hsCode,
+    hsNeedsConfirmation: s.hsNeedsConfirmation,
+    incoterm: s.incoterm,
+    invoiceNo: s.invoiceNo,
+    valueMinor: s.valueMinor,
+    currency: s.currency,
+    grossWeightKg: s.grossWeightKg,
+    packages: s.packages,
+    missingRequired: detail.missing.requiredToCreate,
+    missingBeforeFiling: detail.missing.beforeFiling,
+    uploadedDocTypes: detail.documents.map((d) => ({ type: d.docType, sharedWithBroker: d.sharedWithBroker, status: d.status })),
+    brokerAssigned: !!detail.broker,
+    brokerState: detail.broker?.invitation?.state ?? null,
+    openRequests: detail.requests.filter((r) => r.status === 'open').length,
+  };
+  const ai = await aiReadinessSummary(snapshot);
+  res.json({ ai, mode: ai ? aiMode() : 'rules' });
+});
 
 exporterRouter.post('/shipments/:id/documents', upload.single('file'), async (req, res) => {
   if (!req.file) throw badRequest('Choose a file to upload');

@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { CR_MODES } from '@softlink/shared';
 import { api } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { timeAgo } from '@/lib/format';
 import type { ShipmentListItem } from '@/lib/types';
-import { Badge, Button, Card, cx, Empty, ErrorState, PageHeader, Spinner } from '@/components/ui';
+import { Badge, Button, Card, cx, Empty, ErrorState, Input, PageHeader, Select, Spinner } from '@/components/ui';
 import { milestoneTone, modeLabel } from '@/components/shipment';
 
 const FILTERS = [
@@ -13,15 +15,27 @@ const FILTERS = [
   ['active', 'Active'],
   ['draft', 'Drafts'],
   ['action', 'Needs action'],
+  ['completed', 'Completed'],
 ] as const;
 
 export function ShipmentList() {
   const [params, setParams] = useSearchParams();
   const filter = params.get('status') ?? 'all';
+  const [search, setSearch] = useState('');
+  const [mode, setMode] = useState('');
   const q = useQuery({ queryKey: ['shipments'], queryFn: () => api<ShipmentListItem[]>('/cr/shipments'), refetchInterval: LIVE_MS });
-  const rows = (q.data ?? []).filter((s) =>
-    filter === 'all' ? true : filter === 'action' ? s.openRequests + s.correctionsRequested > 0 : s.status === filter,
-  );
+  const needle = search.trim().toLowerCase();
+  const rows = (q.data ?? []).filter((s) => {
+    const okStatus = filter === 'all' ? true : filter === 'action' ? s.openRequests + s.correctionsRequested > 0 : s.status === filter;
+    const okMode = !mode || s.mode === mode;
+    const okSearch =
+      !needle ||
+      s.ref.toLowerCase().includes(needle) ||
+      (s.goodsDescription ?? '').toLowerCase().includes(needle) ||
+      (s.destCountry ?? '').toLowerCase().includes(needle) ||
+      (s.broker ?? '').toLowerCase().includes(needle);
+    return okStatus && okMode && okSearch;
+  });
   return (
     <div>
       <PageHeader
@@ -34,19 +48,38 @@ export function ShipmentList() {
           </Link>
         }
       />
-      <div className="mb-4 flex flex-wrap gap-1" role="tablist">
-        {FILTERS.map(([k, l]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={filter === k}
-            onClick={() => setParams(k === 'all' ? {} : { status: k })}
-            className={cx('rounded-full border px-3 py-1 text-sm', filter === k ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}
-          >
-            {l}
-          </button>
-        ))}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1" role="tablist">
+          {FILTERS.map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={filter === k}
+              onClick={() => setParams(k === 'all' ? {} : { status: k })}
+              className={cx('rounded-full border px-3 py-1 text-sm', filter === k ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search ref, goods, destination, broker…"
+            className="w-60"
+            aria-label="Search shipments"
+          />
+          <Select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Filter by transport mode" className="w-40">
+            <option value="">All modes</option>
+            {CR_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
       {q.isLoading && <Spinner />}
       {q.isError && <ErrorState error={q.error} retry={() => void q.refetch()} />}
