@@ -1,7 +1,9 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import { useAuth } from '@/context/auth';
 import { Spinner } from '@/components/ui';
 import { ExporterLayout } from '@/components/ExporterLayout';
+import { Landing } from '@/pages/Landing';
 import { Login, Register, ForgotPassword, ResetPassword, VerifyEmail } from '@/pages/auth/AuthPages';
 import { Privacy } from '@/pages/Privacy';
 import { DevOutbox } from '@/pages/DevOutbox';
@@ -23,9 +25,17 @@ function RequireExporter({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function HomeGate() {
+  const { me, loading } = useAuth();
+  if (loading) return <Spinner label="Checking your session…" />;
+  if (!me) return <Landing />;
+  return <ExporterLayout />;
+}
+
 export function App() {
   return (
-    <Routes>
+    <MotionConfig reducedMotion="user">
+      <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -46,6 +56,9 @@ export function App() {
       <Route path="/warehouse-invite" element={<BrokerInvite kind="warehouse" />} />
       <Route path="/warehouse" element={<WarehouseWorkspacePage />} />
 
+      <Route path="/" element={<HomeGate />}>
+        <Route index element={<Overview />} />
+      </Route>
       <Route
         element={
           <RequireExporter>
@@ -53,7 +66,6 @@ export function App() {
           </RequireExporter>
         }
       >
-        <Route index element={<Overview />} />
         <Route path="/shipments" element={<ShipmentList />} />
         <Route path="/shipments/new" element={<ShipmentForm />} />
         <Route path="/shipments/:id" element={<ControlRoom />} />
@@ -61,7 +73,8 @@ export function App() {
         <Route path="/company" element={<CompanyProfile />} />
       </Route>
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </MotionConfig>
   );
 }
 

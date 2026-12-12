@@ -2,23 +2,22 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/auth';
 import { api, errorMessage } from '@/lib/api';
-import { Button, Field, Input, Notice } from '@/components/ui';
+import { CargoSyncMark, Button, Field, Input, Notice } from '@/components/ui';
 
 function Shell({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center bg-slate-50 px-4 py-10">
-      <div className="mb-6 flex items-center gap-2 font-semibold text-slate-900">
-        <span className="grid size-8 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
-        Shipment Control Room
-      </div>
-      <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6">
-        <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
+    <div className="flex min-h-full flex-col items-center justify-center bg-[#faf9f6] px-4 py-10">
+      <Link to="/" className="mb-6">
+        <CargoSyncMark />
+      </Link>
+      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
+        <h1 className="font-display text-xl font-semibold text-[#0b1324]">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
         <div className="mt-5">{children}</div>
       </div>
       {footer && <div className="mt-4 text-sm text-slate-600">{footer}</div>}
       <p className="mt-8 max-w-md text-center text-xs text-slate-500">
-        For Indian exporters and their Customs Brokers. Not affiliated with CBIC, Indian Customs or ICEGATE. <Link to="/privacy" className="underline">Privacy notice</Link>
+        For Indian exporters and their logistics partners. Not affiliated with CBIC, Indian Customs or ICEGATE. <Link to="/privacy" className="underline">Privacy notice</Link>
       </p>
     </div>
   );

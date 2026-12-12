@@ -7,7 +7,7 @@ import {
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDateTime } from '@/lib/format';
 import { LIVE_MS } from '@/lib/hooks';
-import { Badge, Button, Card, ErrorState, Field, Input, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, CargoSyncMark, ErrorState, Field, Input, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
 
 interface Workspace {
   me: { name: string; businessName: string };
@@ -190,22 +190,25 @@ export function WarehouseWorkspacePage() {
   const awaiting = a.status === 'invited' || a.status === 'awaiting_response';
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5 px-4 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-        <div>
-          <p className="text-xs font-semibold text-slate-500 uppercase">Warehouse / CFS Workspace</p>
-          <h1 className="text-xl font-semibold text-slate-900">
-            {s.ref} · {a.facilityName}
-          </h1>
-          <p className="text-xs text-slate-600">
-            Signed in as {d.me.name} ·{' '}
+    <div className="min-h-full bg-[#faf9f6]">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+        <div className="mx-auto flex h-15 max-w-4xl items-center justify-between gap-3 px-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <CargoSyncMark size="sm" dark />
+            <div className="min-w-0 border-l border-slate-700 pl-3 leading-tight">
+              <p className="truncate font-mono text-sm font-semibold text-white">{s.ref} <span className="font-sans font-normal text-slate-300">· {a.facilityName}</span></p>
+              <p className="truncate text-xs text-slate-400">Warehouse / CFS Workspace · {d.me.name}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
             <Badge tone={accepted ? 'success' : 'info'}>{(WAREHOUSE_ASSIGNMENT_STATUSES as Record<string, string>)[a.status] ?? a.status}</Badge>
-          </p>
+            <Button variant="ghost" size="sm" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => void logout()}>
+              Sign out
+            </Button>
+          </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => void logout()}>
-          Sign out
-        </Button>
-      </div>
+      </header>
+      <div className="mx-auto max-w-4xl space-y-5 px-4 py-6">
 
       <Card title="Assigned shipment &amp; facility scope">
         <div className="grid gap-3 text-sm sm:grid-cols-2">
@@ -419,6 +422,7 @@ export function WarehouseWorkspacePage() {
           <Button type="submit" loading={sendMsg.isPending}>Send</Button>
         </form>
       </Card>
+      </div>
     </div>
   );
 }

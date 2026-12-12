@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, AlertCircle, Pencil, Sparkles } from 'lucide-react';
+import { CheckCircle2, AlertCircle, FileCheck2, Layers, Pencil, Sparkles, Truck, Warehouse } from 'lucide-react';
 import { CR_FIELD_LABELS } from '@softlink/shared';
 import { api, errorMessage } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { fmtDateTime } from '@/lib/format';
 import type { ShipmentDetail } from '@/lib/types';
-import { Badge, Button, Card, ErrorState, Modal, Notice, Spinner, useToast } from '@/components/ui';
+import { Badge, Button, Card, ErrorState, Modal, Notice, Spinner, StatusDot, useToast } from '@/components/ui';
 import { CustomsProgress, DocumentsPanel, milestoneTone, modeLabel, RequestsPanel, ShipmentFacts, Timeline } from '@/components/shipment';
 import { BrokerSection } from './BrokerSection';
 import { TransportSection } from './TransportSection';
@@ -25,29 +25,72 @@ export function ControlRoom() {
   const st = STATUS[s.status] ?? ['neutral', s.status];
   const leo = d.milestones.find((m) => m.type === 'leo');
   const sb = d.milestones.find((m) => m.type === 'sb_filing');
+  const trQ = useQuery({ queryKey: ['transport-cr', id], queryFn: () => api<{ active: { assignment: { status: string; businessName: string } } | null }>(`/cr/shipments/${id}/transport`), refetchInterval: LIVE_MS });
+  const whQ = useQuery({ queryKey: ['warehouse-cr', id], queryFn: () => api<{ active: { assignment: { status: string; facilityName: string } } | null }>(`/cr/shipments/${id}/warehouse`), refetchInterval: LIVE_MS });
+  const trStatus = trQ.data?.active?.assignment.status;
+  const whStatus = whQ.data?.active?.assignment.status;
+  const brState = d.broker?.invitation?.state;
+
+  const journey = [
+    { label: 'Exporter', sub: s.status === 'draft' ? 'Draft' : 'Active', icon: Layers, tone: (s.status === 'active' || s.status === 'completed' ? 'success' : 'neutral') as 'success' | 'neutral' | 'info' | 'warning' | 'danger' },
+    { label: 'Transporter', sub: trQ.data?.active ? `${trQ.data.active.assignment.businessName} · ${trStatus}` : 'Not assigned', icon: Truck, tone: (trStatus === 'completed' || trStatus === 'accepted' ? 'success' : trStatus === 'rejected' ? 'danger' : trStatus ? 'info' : 'neutral') as 'success' | 'neutral' | 'info' | 'warning' | 'danger' },
+    { label: 'Warehouse / CFS', sub: whQ.data?.active ? `${whQ.data.active.assignment.facilityName} · ${whStatus}` : 'Not assigned', icon: Warehouse, tone: (whStatus === 'completed' || whStatus === 'accepted' ? 'success' : whStatus === 'rejected' ? 'danger' : whStatus ? 'info' : 'neutral') as 'success' | 'neutral' | 'info' | 'warning' | 'danger' },
+    { label: 'Customs Broker', sub: d.broker ? `${d.broker.businessName} · ${brState ?? 'assigned'}` : 'Not assigned', icon: FileCheck2, tone: (leo?.status === 'issued' ? 'success' : brState === 'accepted' ? 'info' : d.broker ? 'warning' : 'neutral') as 'success' | 'neutral' | 'info' | 'warning' | 'danger' },
+  ];
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs text-slate-500">
-            <Link to="/shipments" className="underline">Shipments</Link> / {s.ref}
-          </p>
-          <h1 className="mt-1 flex flex-wrap items-center gap-2 text-xl font-semibold text-slate-900">
-            {s.ref} <Badge tone={st[0]}>{st[1]}</Badge>
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {s.goodsDescription ?? 'No goods description yet'} · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}
-            {s.mode && ` · ${modeLabel(s.mode)}`}
-          </p>
-          <p className="text-xs text-slate-500">Last updated {fmtDateTime(s.updatedAt)}{q.isFetching && ' · refreshing…'}</p>
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-slate-800 bg-[#0b1324] p-5 text-white shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs text-slate-400">
+              <Link to="/shipments" className="underline hover:text-white">Shipments</Link> / <span className="font-mono text-slate-300">{s.ref}</span>
+            </p>
+            <h1 className="mt-1.5 flex flex-wrap items-center gap-2.5 font-display text-2xl font-semibold tracking-tight text-white">
+              <span className="font-mono">{s.ref}</span>
+              <Badge tone={st[0]} dot>{st[1]}</Badge>
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-300">
+              {s.goodsDescription ?? 'No goods description yet'} · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}
+              {s.mode && ` · ${modeLabel(s.mode)}`}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">Last updated {fmtDateTime(s.updatedAt)}{q.isFetching && ' · syncing…'}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link to={`/shipments/${s.id}/edit`}>
+              <Button variant="secondary" className="border-slate-700 bg-slate-900/70 text-white hover:bg-slate-800">
+                <Pencil className="size-4" /> Edit details
+              </Button>
+            </Link>
+            {s.status === 'draft' && <DraftActions detail={d} />}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to={`/shipments/${s.id}/edit`}>
-            <Button variant="secondary">
-              <Pencil className="size-4" /> Edit details
-            </Button>
-          </Link>
-          {s.status === 'draft' && <DraftActions detail={d} />}
+
+        {/* Multi-partner journey strip with animated route line */}
+        <div className="relative mt-5 border-t border-slate-800 pt-5">
+          <svg viewBox="0 0 800 18" className="mb-3 hidden h-4 w-full lg:block" aria-hidden>
+            <line x1="60" y1="9" x2="740" y2="9" stroke="#1e293b" strokeWidth="2" />
+            <line x1="60" y1="9" x2="740" y2="9" stroke="#14b8a6" strokeWidth="2" strokeDasharray="6 6" opacity="0.65" />
+          </svg>
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {journey.map((step) => {
+              const Icon = step.icon;
+              return (
+                <div key={step.label} className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#111c33] px-3 py-2.5 transition-colors hover:border-teal-500/40">
+                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-slate-800 text-teal-300">
+                    <Icon className="size-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <StatusDot tone={step.tone} pulse={step.tone === 'info' || step.tone === 'warning'} />
+                      <p className="text-xs font-semibold text-white">{step.label}</p>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-400">{step.sub}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 

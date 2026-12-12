@@ -96,18 +96,18 @@ export function ShipmentList() {
             const leo = s.customs.find((c) => c.type === 'leo');
             return (
               <li key={s.id}>
-                <Link to={`/shipments/${s.id}`} className="block rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-400">
+                <Link to={`/shipments/${s.id}`} className="block rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(11,19,36,0.03)] transition hover:border-slate-300 hover:shadow-sm">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-slate-900">{s.ref}</span>
-                    {s.status === 'draft' ? <Badge>Draft</Badge> : <Badge tone="info">Active</Badge>}
+                    <span className="font-mono text-sm font-semibold text-[#0b1324]">{s.ref}</span>
+                    {s.status === 'draft' ? <Badge>Draft</Badge> : s.status === 'completed' ? <Badge tone="success" dot>Completed</Badge> : <Badge tone="info" dot>Active</Badge>}
                     {s.openRequests > 0 && <Badge tone="warning">{s.openRequests} open request{s.openRequests > 1 ? 's' : ''}</Badge>}
                     {s.correctionsRequested > 0 && <Badge tone="warning">Correction requested</Badge>}
                     {sb && sb.status !== 'not_started' && <Badge tone={milestoneTone(sb.status)}>SB: {sb.label}</Badge>}
                     {leo?.status === 'issued' && <Badge tone="success">LEO issued (broker reported)</Badge>}
                   </div>
-                  <p className="mt-1 text-sm text-slate-700">
+                  <p className="mt-1.5 text-sm font-medium text-slate-800">
                     {s.goodsDescription ?? 'No goods description yet'}
-                    <span className="text-slate-500"> · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}{s.mode ? ` · ${modeLabel(s.mode)}` : ''}</span>
+                    <span className="font-normal text-slate-500"> · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}{s.mode ? ` · ${modeLabel(s.mode)}` : ''}</span>
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {s.broker ? `Broker: ${s.broker}` : 'No broker assigned'} · {s.documents} document{s.documents === 1 ? '' : 's'}

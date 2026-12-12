@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { AlertTriangle, FileEdit, PackageCheck, Plus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { fmtDateTime, timeAgo } from '@/lib/format';
@@ -74,18 +75,27 @@ export function Overview() {
           </Empty>
         </Card>
       ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-3">
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="space-y-6">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             {(
               [
-                ['Active shipments', d.counts.active, '/shipments?status=active'],
-                ['Drafts', d.counts.drafts, '/shipments?status=draft'],
-                ['Need your action', d.counts.needAction, '/shipments?status=action'],
+                ['Active shipments', d.counts.active, '/shipments?status=active', PackageCheck, 'text-teal-700 bg-teal-50'],
+                ['Drafts', d.counts.drafts, '/shipments?status=draft', FileEdit, 'text-slate-700 bg-slate-100'],
+                ['Need your action', d.counts.needAction, '/shipments?status=action', AlertTriangle, d.counts.needAction > 0 ? 'text-amber-700 bg-amber-50' : 'text-slate-500 bg-slate-100'],
               ] as const
-            ).map(([label, n, to]) => (
-              <Link key={label} to={to} className="rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-400">
-                <p className="text-2xl font-semibold text-slate-900">{n}</p>
-                <p className="text-xs text-slate-600">{label}</p>
+            ).map(([label, n, to, Icon, iconCls]) => (
+              <Link
+                key={label}
+                to={to}
+                className="group flex items-center justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(11,19,36,0.04)] transition hover:border-slate-300 hover:shadow-sm"
+              >
+                <div>
+                  <p className="text-xs font-medium text-slate-500">{label}</p>
+                  <p className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#0b1324]">{n}</p>
+                </div>
+                <span className={`grid size-10 place-items-center rounded-xl ${iconCls}`}>
+                  <Icon className="size-5" />
+                </span>
               </Link>
             ))}
           </div>
@@ -144,7 +154,7 @@ export function Overview() {
               </ul>
             </Card>
           )}
-        </div>
+        </motion.div>
       )}
     </div>
   );

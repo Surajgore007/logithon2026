@@ -6,7 +6,7 @@ import { useAuth } from '@/context/auth';
 import { api } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { timeAgo } from '@/lib/format';
-import { cx } from './ui';
+import { CargoSyncMark, cx } from './ui';
 
 interface Notification {
   id: string;
@@ -29,48 +29,57 @@ export function ExporterLayout() {
   const nav = exporterNav;
   const [menu, setMenu] = useState(false);
   return (
-    <div className="min-h-full">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
-          <Link to="/" className="flex items-center gap-2 font-semibold text-slate-900">
-            <span className="grid size-7 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
-            <span className="hidden sm:inline">Shipment Control Room</span>
+    <div className="min-h-full bg-[#faf9f6]">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+        <div className="mx-auto flex h-15 max-w-6xl items-center gap-5 px-4 sm:px-6">
+          <Link to="/" aria-label="CargoSync home">
+            <CargoSyncMark size="sm" dark />
           </Link>
           <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
             {nav.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('rounded px-3 py-1.5 text-sm', isActive ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-600 hover:text-slate-900')}>
+              <NavLink
+                key={n.to}
+                to={n.to}
+                end={n.end}
+                className={({ isActive }) =>
+                  cx(
+                    'rounded-lg px-3 py-1.5 text-sm font-medium transition',
+                    isActive ? 'bg-white/12 text-white' : 'text-slate-300 hover:bg-white/6 hover:text-white',
+                  )
+                }
+              >
                 {n.label}
               </NavLink>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-3">
             <Notifications base="/cr" />
             <div className="hidden text-right text-xs leading-tight sm:block">
-              <div className="font-medium text-slate-800">{me?.name}</div>
-              <div className="text-slate-500">{me?.org.name}</div>
+              <div className="font-medium text-white">{me?.name}</div>
+              <div className="text-slate-400">{me?.org.name}</div>
             </div>
-            <button type="button" onClick={() => void logout()} className="hidden rounded p-2 text-slate-600 hover:bg-slate-100 md:block" title="Sign out" aria-label="Sign out">
+            <button type="button" onClick={() => void logout()} className="hidden rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white md:block" title="Sign out" aria-label="Sign out">
               <LogOut className="size-4" />
             </button>
-            <button type="button" className="rounded p-2 md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
+            <button type="button" className="rounded-lg p-2 text-slate-200 hover:bg-white/10 md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
               {menu ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
           </div>
         </div>
         {menu && (
-          <nav className="border-t border-slate-200 px-4 py-2 md:hidden" aria-label="Main">
+          <nav className="border-t border-slate-800 bg-[#111c33] px-4 py-2 md:hidden" aria-label="Main">
             {nav.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} onClick={() => setMenu(false)} className="block rounded px-2 py-2 text-sm text-slate-700 hover:bg-slate-50">
+              <NavLink key={n.to} to={n.to} end={n.end} onClick={() => setMenu(false)} className="block rounded-lg px-3 py-2 text-sm text-slate-200 hover:bg-white/10">
                 {n.label}
               </NavLink>
             ))}
-            <button type="button" onClick={() => void logout()} className="block w-full rounded px-2 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+            <button type="button" onClick={() => void logout()} className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-300 hover:bg-white/10">
               Sign out
             </button>
           </nav>
         )}
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
         <Outlet />
       </main>
       <footer className="mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">

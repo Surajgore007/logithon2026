@@ -13,6 +13,7 @@
     "@hookform/resolvers": "^7.0.14",
     "@softlink/shared": "*",
     "@tanstack/react-query": "^5.108.7",
+    "framer-motion": "^15.0.2",
     "i18next": "^27.2.12",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

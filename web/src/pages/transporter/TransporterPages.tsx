@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, Truck } from 'lucide-react';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
-import { Button, Notice, Spinner } from '@/components/ui';
+import { Button, CargoSyncMark, Notice, Spinner } from '@/components/ui';
 import { TransportWorkspace, type TransportDetail } from '@/components/transport';
 
 type Workspace = TransportDetail & { me: { name: string; businessName: string } };
@@ -43,15 +43,15 @@ export function TransporterWorkspacePage() {
   }
   const d = q.data!;
   return (
-    <div className="min-h-full bg-slate-50">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-3xl items-center gap-3 px-4">
-          <span className="grid size-7 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="flex items-center gap-1 truncate text-sm font-semibold text-slate-900"><Truck className="size-4" /> {d.shipment.ref}</p>
-            <p className="truncate text-xs text-slate-500">{d.me.name}, {d.me.businessName} · for {d.exporterName}</p>
+    <div className="min-h-full bg-[#faf9f6]">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+        <div className="mx-auto flex h-15 max-w-3xl items-center gap-3 px-4">
+          <CargoSyncMark size="sm" dark />
+          <div className="min-w-0 flex-1 border-l border-slate-700 pl-3 leading-tight">
+            <p className="flex items-center gap-1.5 truncate font-mono text-sm font-semibold text-white"><Truck className="size-4 text-teal-400" /> {d.shipment.ref}</p>
+            <p className="truncate text-xs text-slate-400">{d.me.name}, {d.me.businessName} · for {d.exporterName}</p>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
+          <Button size="sm" variant="ghost" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-3 py-4">

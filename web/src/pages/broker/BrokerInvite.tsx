@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
-import { Button, Field, Input, Notice, Spinner } from '@/components/ui';
+import { Button, CargoSyncMark, Field, Input, Notice, Spinner } from '@/components/ui';
 
 /** The same link → emailed code → restricted session flow serves Customs Brokers and road transporters. */
 const KINDS = {
@@ -58,12 +58,12 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
   });
 
   return (
-    <div className="flex min-h-full flex-col items-center bg-slate-50 px-4 py-10">
-      <div className="mb-6 flex items-center gap-2 font-semibold text-slate-900">
-        <span className="grid size-8 place-items-center rounded bg-slate-900 text-xs text-white">SC</span>
-        {K.title}
+    <div className="flex min-h-full flex-col items-center justify-center bg-[#faf9f6] px-4 py-10">
+      <div className="mb-6 flex flex-col items-center gap-1.5">
+        <CargoSyncMark />
+        <span className="text-xs font-medium text-slate-500">{K.title}</span>
       </div>
-      <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-5">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
         {!token && (
           <Notice tone="warning" title="Invitation link needed">
             Open the complete link from the invitation email you received from the exporter. If you were signed in before, your session may have ended – open the invitation link again.

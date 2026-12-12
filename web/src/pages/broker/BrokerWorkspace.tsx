@@ -7,7 +7,7 @@ import { api, ApiError, errorMessage } from '@/lib/api';
 import { LIVE_MS } from '@/lib/hooks';
 import { fmtDate, fmtDateTime, todayIso } from '@/lib/format';
 import type { BrokerTransportSummary, Doc, Milestone, ShipmentDetail } from '@/lib/types';
-import { Badge, Button, Card, cx, Field, Input, Modal, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
+import { Badge, Button, Card, CargoSyncMark, cx, Field, Input, Modal, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
 import { CustomsProgress, DocumentsPanel, modeLabel, RequestsPanel, ShipmentFacts, Timeline, UploadDialog, useInvalidateDetail } from '@/components/shipment';
 
 type Workspace = ShipmentDetail & { me: { name: string; businessName: string; email: string } };
@@ -66,26 +66,27 @@ export function BrokerWorkspace() {
   );
 
   return (
-    <div className="min-h-full pb-20 md:pb-6">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-2.5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-slate-900">
-              {s.ref} · {d.exporterName}
+    <div className="min-h-full bg-[#faf9f6] pb-20 md:pb-6">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3">
+          <CargoSyncMark size="sm" dark />
+          <div className="min-w-0 flex-1 border-l border-slate-700 pl-3">
+            <p className="truncate font-mono text-sm font-semibold text-white">
+              {s.ref} <span className="font-sans font-normal text-slate-300">· {d.exporterName}</span>
             </p>
-            <p className="truncate text-xs text-slate-500">
+            <p className="truncate text-xs text-slate-400">
               Customs Broker workspace · {d.me.name}, {d.me.businessName}
             </p>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
+          <Button size="sm" variant="ghost" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
             <LogOut className="size-4" /> <span className="hidden sm:inline">Sign out</span>
           </Button>
         </div>
-        <nav className="mx-auto hidden max-w-4xl gap-1 px-4 pb-2 md:flex" aria-label="Workspace">
+        <nav className="mx-auto hidden max-w-4xl gap-1 px-4 pb-2.5 md:flex" aria-label="Workspace">
           {TABS.map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={cx('rounded px-3 py-1.5 text-sm', tab === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100')}>
+            <button key={k} type="button" onClick={() => setTab(k)} className={cx('cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium transition', tab === k ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white')}>
               {l}
-              {k === 'requests' && d.requests.filter((r) => r.status === 'responded').length > 0 && <span className="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{d.requests.filter((r) => r.status === 'responded').length}</span>}
+              {k === 'requests' && d.requests.filter((r) => r.status === 'responded').length > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{d.requests.filter((r) => r.status === 'responded').length}</span>}
             </button>
           ))}
         </nav>
