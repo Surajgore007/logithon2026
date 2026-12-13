@@ -63,7 +63,7 @@ export function ControlRoom() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link to={`/shipments/${s.id}/edit`}>
-              <Button variant="secondary" className="border-[#f4f1e9]/25 bg-[#f4f1e9]/10 text-[#fbf9f3] hover:bg-[#f4f1e9]/20">
+              <Button variant="onDark">
                 <Pencil className="size-3.5" /> Edit details
               </Button>
             </Link>

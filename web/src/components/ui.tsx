@@ -24,13 +24,17 @@ export function CargoSyncMark({ size = 'md', dark = false }: { size?: 'sm' | 'md
 }
 
 // ── buttons (pill radius, Harbour Blue & Brass) ──
-type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'teal';
+type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'teal' | 'onDark' | 'ghostOnDark';
 const variants: Record<Variant, string> = {
   primary: 'bg-[#12314f] text-[#fbf9f3] shadow-[0_10px_24px_-10px_rgba(18,49,79,0.55)] hover:bg-[#1c4369] hover:-translate-y-px active:translate-y-0 disabled:bg-slate-400',
   teal: 'bg-[#99712f] text-white shadow-[0_10px_24px_-10px_rgba(153,113,47,0.55)] hover:bg-[#7e5c26] hover:-translate-y-px active:translate-y-0 disabled:bg-amber-300',
   secondary: 'border border-[#12314f]/25 bg-[#fbf9f3] text-[#15242e] hover:border-[#12314f] hover:bg-[#12314f]/[0.06] disabled:text-slate-400',
   danger: 'border border-[#a44034]/35 bg-[#fbf9f3] text-[#a44034] hover:bg-[#a44034]/10 disabled:opacity-50',
   ghost: 'text-[#41525f] hover:bg-[#12314f]/[0.07] hover:text-[#12314f] disabled:text-slate-400',
+  /** Outlined button for dark (navy) headers. */
+  onDark: 'border border-[#f4f1e9]/35 bg-[#f4f1e9]/10 text-[#fbf9f3] hover:border-[#f4f1e9]/60 hover:bg-[#f4f1e9]/20 disabled:opacity-50',
+  /** Text-only button for dark (navy) headers. */
+  ghostOnDark: 'text-[#f4f1e9]/85 hover:bg-white/10 hover:text-white disabled:opacity-50',
 };
 export function Button({ variant = 'primary', loading, size = 'md', className, children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean; size?: 'sm' | 'md' }) {
   return (

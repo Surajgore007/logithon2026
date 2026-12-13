@@ -51,7 +51,7 @@ export function TransporterWorkspacePage() {
             <p className="flex items-center gap-1.5 truncate font-mono text-sm font-semibold text-[#fbf9f3]"><Truck className="size-4 text-[#b58c46]" /> {d.shipment.ref}</p>
             <p className="truncate text-xs text-[#f4f1e9]/60">{d.me.name}, {d.me.businessName} · for {d.exporterName}</p>
           </div>
-          <Button size="sm" variant="ghost" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
+          <Button size="sm" variant="ghostOnDark" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-3 py-4">

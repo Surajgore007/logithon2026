@@ -172,7 +172,7 @@ export function WarehouseWorkspacePage() {
           </div>
           <div className="flex items-center gap-2">
             <Badge tone={accepted ? 'success' : 'info'}>{(WAREHOUSE_ASSIGNMENT_STATUSES as Record<string, string>)[a.status] ?? a.status}</Badge>
-            <Button variant="ghost" size="sm" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => void logout()}>
+            <Button variant="ghostOnDark" size="sm" onClick={() => void logout()}>
               Sign out
             </Button>
           </div>

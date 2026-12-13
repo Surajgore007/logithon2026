@@ -78,7 +78,7 @@ export function BrokerWorkspace() {
               Customs Broker workspace · {d.me.name}, {d.me.businessName}
             </p>
           </div>
-          <Button size="sm" variant="ghost" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
+          <Button size="sm" variant="ghostOnDark" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
             <LogOut className="size-4" /> <span className="hidden sm:inline">Sign out</span>
           </Button>
         </div>

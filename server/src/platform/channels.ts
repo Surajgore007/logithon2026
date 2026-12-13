@@ -3,6 +3,7 @@ import { db } from '../db/client';
 import { outbox } from '../db/schema';
 import { newId } from '../lib/ids';
 import { logger } from '../lib/logger';
+import { AppError } from '../lib/errors';
 
 /**
  * Outgoing email, SMS and WhatsApp. Each channel has a real adapter that is used only when its
@@ -95,7 +96,8 @@ export async function send(channel: Channel, m: OutMessage) {
   });
   if (result.status === 'failed') {
     logger.warn({ channel, to: m.to, err: result.error }, 'message delivery failed');
-    throw new Error(result.error);
+    // Provider details (which may name the account owner) stay in the log and outbox, not in the response.
+    throw new AppError(502, 'delivery_failed', `The ${channel === 'email' ? 'email' : channel} could not be sent – the provider refused it. Please try again later or contact the exporter.`);
   }
   return result;
 }
