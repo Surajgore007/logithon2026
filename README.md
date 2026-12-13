@@ -181,7 +181,7 @@ Set these in Vercel → Project → Settings → Environment Variables (Producti
 | `DATABASE_URL` | Required. Supabase Postgres – use the **pooled** connection string (port 6543) for serverless. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | Required. Vercel has no persistent disk, so documents must go to S3-compatible storage (e.g. Supabase Storage). |
 | `JWT_SECRET` | Required, long random value. The server refuses to start in production without it. |
-| `PUBLIC_URL` | Your Vercel URL, e.g. `https://cargosync.vercel.app` (used in invitation links and emails). |
+| `PUBLIC_URL` | Your Vercel URL, `https://logithon2026.vercel.app` (used in invitation links and emails). |
 | `CORS_ORIGINS` | Same as `PUBLIC_URL`. |
 | `SMTP_URL`, `MAIL_FROM`, `MAIL_OVERRIDE_TO` | Existing Resend settings, unchanged. Partner OTP codes need working email in production. |
 | `GROQ_API_KEY` | Optional (AI readiness assistant; rule-based fallback without it). |

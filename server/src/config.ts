@@ -12,13 +12,21 @@ const isProd = env('NODE_ENV') === 'production';
 const isTest = env('NODE_ENV') === 'test';
 const dataDir = path.resolve(serverRoot, env('DATA_DIR', './data'));
 
+/** The deployed site. Placeholder values (e.g. https://YOUR-PROJECT.vercel.app) count as unset. */
+const PRODUCTION_URL = 'https://logithon2026.vercel.app';
+const usable = (v: string | undefined) => (v && !/YOUR-PROJECT/i.test(v) ? v : '');
+const publicUrl = (
+  usable(env('PUBLIC_URL')) ||
+  (process.env.VERCEL ? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : PRODUCTION_URL) : 'http://localhost:5173')
+).replace(/\/$/, '');
+
 export const config = {
   serverRoot,
   isProd,
   isTest,
   port: Number(env('PORT', '4000')),
-  publicUrl: env('PUBLIC_URL', 'http://localhost:5173').replace(/\/$/, ''),
-  corsOrigins: env('CORS_ORIGINS', 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
+  publicUrl,
+  corsOrigins: [...new Set([...usable(env('CORS_ORIGINS')).split(','), publicUrl].map((s) => s.trim().replace(/\/$/, '')).filter(Boolean))],
 
   /** postgres://… uses node-postgres; empty uses embedded PGlite in DATA_DIR (or memory for tests). */
   databaseUrl: env('DATABASE_URL'),
