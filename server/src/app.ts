@@ -20,6 +20,8 @@ import { storage } from './platform/storage';
 import { authRouter } from './modules/auth/routes';
 import { transportAccessRouter, transporterRouter } from './modules/controlroom/transport-routes';
 import { warehouseAccessRouter, warehouseRouter } from './modules/controlroom/warehouse-routes';
+import { forwarderAccessRouter, forwarderRouter } from './modules/controlroom/forwarder-routes';
+import { inboundRouter, trackRouter } from './modules/controlroom/insights-routes';
 import { brokerAccessRouter, brokerRouter, exporterRouter, filesRouter, infoRouter } from './modules/controlroom/routes';
 
 export function buildApp() {
@@ -35,7 +37,7 @@ export function buildApp() {
     }),
   );
   app.use(cors({ origin: config.corsOrigins, credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { (req as unknown as { rawBody?: Buffer }).rawBody = buf; } }));
   app.use(cookieParser());
   if (!config.isTest) app.use(pinoHttp({ logger, serializers: { req: (r: { method?: string; url?: string; id?: unknown }) => ({ id: r.id, method: r.method, url: r.url?.replace(/\/api\/files\/[^/?#]+/, '/api/files/[redacted]') }) }, autoLogging: { ignore: (req) => req.url === '/healthz' || req.url?.startsWith('/assets') === true } }));
 
@@ -77,9 +79,9 @@ export function buildApp() {
   app.use('/api', apiLimiter);
 
   // CSRF: every state-changing browser call must carry a custom header (a cross-site form cannot set it).
-  // /api/v1 is excluded: it authenticates with API keys, never cookies.
+  // /api/v1 is excluded: it authenticates with API keys, never cookies. The inbound webhook is HMAC-signed and cookie-less.
   app.use('/api', (req, _res, next) => {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path.startsWith('/v1/')) return next();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path.startsWith('/v1/') || req.path.startsWith('/integrations-inbound/')) return next();
     if (req.header('x-requested-with') !== 'softlink') return next(new AppError(403, 'csrf', 'Missing X-Requested-With header'));
     next();
   });
@@ -96,6 +98,10 @@ export function buildApp() {
   app.use('/api/transport', transporterRouter);
   app.use('/api/warehouse-access', warehouseAccessRouter);
   app.use('/api/warehouse', warehouseRouter);
+  app.use('/api/forwarder-access', forwarderAccessRouter);
+  app.use('/api/forwarder', forwarderRouter);
+  app.use('/api/track', trackRouter);
+  app.use('/api/integrations-inbound', inboundRouter);
   app.use('/api/files', filesRouter);
   app.use('/api/platform', infoRouter);
 

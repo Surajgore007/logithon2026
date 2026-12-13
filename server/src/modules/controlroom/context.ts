@@ -17,10 +17,11 @@ export type Principal =
 /** Transporter: no account – a restricted session from a magic link, bound to one transport assignment. */
 export type TransporterPrincipal = { type: 'transporter'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
 export type WarehousePrincipal = { type: 'warehouse'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
-export type Actor = Principal | TransporterPrincipal | WarehousePrincipal;
+export type ForwarderPrincipal = { type: 'forwarder'; assignmentId: string; shipmentId: string; sessionId: string; name: string; orgName: string; email: string };
+export type Actor = Principal | TransporterPrincipal | WarehousePrincipal | ForwarderPrincipal;
 
 export const actorLabel = (p: Actor) => (p.type === 'broker' ? `${p.name}, ${p.businessName}` : `${p.name} (${p.orgName})`);
-export const actorRole = (p: Actor) => ({ exporter: 'Exporter', broker: 'Customs Broker', transporter: 'Transporter', warehouse: 'Warehouse / CFS' })[p.type];
+export const actorRole = (p: Actor) => ({ exporter: 'Exporter', broker: 'Customs Broker', transporter: 'Transporter', warehouse: 'Warehouse / CFS', forwarder: 'Forwarder / Carrier' })[p.type];
 
 export type ShipmentRow = typeof exportShipments.$inferSelect;
 
@@ -65,7 +66,10 @@ export interface EventInput {
     | 'receiving_party_ack'
     | 'warehouse_reported'
     | 'warehouse_evidence'
-    | 'handover_disputed';
+    | 'handover_disputed'
+    | 'forwarder_reported'
+    | 'forwarder_evidence'
+    | 'external_provider';
   /** When the reported event actually happened, if different from when it was recorded. */
   occurredAt?: Date | null;
   prevValue?: unknown;
@@ -100,7 +104,7 @@ export async function recordEvent(p: Actor | null, e: EventInput) {
     occurredAt: e.occurredAt ?? null,
   };
   await db().insert(shipmentEvents).values(row);
-  if (p?.type === 'broker' || p?.type === 'transporter') await notifyExporter(e.shipmentId, e.summary, e.remarks ?? null, !!e.exporterActionRequired, p.type === 'broker' ? 'customs_broker' : 'transporter');
+  if (p && p.type !== 'exporter') await notifyExporter(e.shipmentId, e.summary, e.remarks ?? null, !!e.exporterActionRequired, p.type === 'broker' ? 'customs_broker' : p.type);
   if (p?.type === 'exporter' && e.brokerActionRequired) await notifyBroker(e.shipmentId, e.summary, e.remarks ?? null);
   return row;
 }

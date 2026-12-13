@@ -10,6 +10,7 @@ const KINDS = {
   broker: { key: 'broker-invite-token', path: '/invite', api: '/broker-access', home: '/broker', title: 'Customs Broker workspace' },
   transporter: { key: 'transport-invite-token', path: '/transport-invite', api: '/transport-access', home: '/transport', title: 'Transporter workspace' },
   warehouse: { key: 'warehouse-invite-token', path: '/warehouse-invite', api: '/warehouse-access', home: '/warehouse', title: 'Warehouse / CFS workspace' },
+  forwarder: { key: 'forwarder-invite-token', path: '/forwarder-invite', api: '/forwarder-access', home: '/forwarder', title: 'Forwarder / Carrier workspace' },
 } as const;
 type Kind = keyof typeof KINDS;
 
@@ -79,7 +80,7 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
           <div className="space-y-4">
             <div>
               <h1 className="text-lg font-semibold text-slate-900">
-                {kind === 'broker' ? 'You have been invited to a shipment' : kind === 'warehouse' ? 'You have a Warehouse / CFS assignment' : 'You have a transport request'}
+                {kind === 'broker' ? 'You have been invited to a shipment' : kind === 'warehouse' ? 'You have a Warehouse / CFS assignment' : kind === 'forwarder' ? 'You have a freight booking request' : 'You have a transport request'}
               </h1>
               <p className="mt-1 text-sm text-slate-600">
                 To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>. The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
@@ -127,7 +128,7 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
             <p className="text-xs text-slate-500">
               {kind === 'broker'
                 ? 'This workspace gives access to one shipment only. It does not replace the client authorisation you are required to obtain under the Customs Brokers Licensing Regulations.'
-                : 'No account or password is needed. This link gives access to one transport assignment only.'}
+                : 'No account or password is needed. This link gives access to one assignment only.'}
             </p>
           </div>
         )}

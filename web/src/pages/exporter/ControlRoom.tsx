@@ -12,6 +12,9 @@ import { CustomsProgress, DocumentsPanel, milestoneTone, modeLabel, RequestsPane
 import { BrokerSection } from './BrokerSection';
 import { TransportSection } from './TransportSection';
 import { WarehouseSection } from './WarehouseSection';
+import { ForwarderSection } from './ForwarderSection';
+import { TrackingSection } from './TrackingSection';
+import { ShipmentIntegrations } from './IntegrationsPage';
 
 const STATUS: Record<string, ['neutral' | 'info' | 'success', string]> = { draft: ['neutral', 'Draft'], active: ['info', 'Active'], completed: ['success', 'Completed'] };
 
@@ -163,6 +166,13 @@ export function ControlRoom() {
       {s.status !== 'draft' && <RequestsPanel viewer="exporter" detail={d} />}
       {s.status !== 'cancelled' && <TransportSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
       {s.status !== 'cancelled' && <WarehouseSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
+      {s.status !== 'cancelled' && <ForwarderSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} />}
+      {s.status !== 'draft' && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <TrackingSection detail={d} />
+          <ShipmentIntegrations shipmentId={s.id} active={s.status === 'active'} />
+        </div>
+      )}
       {s.status !== 'draft' && <Timeline viewer="exporter" detail={d} />}
     </div>
   );

@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   BROKER_PERMISSIONS, CUSTOMS_MILESTONES, CR_FIELD_LABELS, CR_REQUEST_CATEGORIES, crDocLabel, crMissing, milestoneDef, milestoneStateLabel,
   normaliseLicence, type CrShipmentFields,
-  TRANSPORT_DOC_TYPE_IDS,
+  TRANSPORT_DOC_TYPE_IDS, forwarderDocLabel,
 } from '@softlink/shared';
 import { config } from '../../config';
 import { db, tx } from '../../db/client';
@@ -495,8 +495,8 @@ export async function acknowledgeRevision(p: Principal, revisionId: string) {
 // ═════════════════════════════ read models ═════════════════════════════
 
 const docView = (d: typeof crDocuments.$inferSelect) => ({
-  id: d.id, groupId: d.groupId, version: d.version, docType: d.docType, typeLabel: crDocLabel(d.docType), title: d.title, filename: d.filename, mime: d.mime, sizeBytes: d.sizeBytes,
-  sha256: d.sha256, uploaderType: d.uploaderType, uploaderName: d.uploaderName, sharedWithBroker: d.sharedWithBroker, sharedWithTransporter: d.sharedWithTransporter, status: d.status, statusNote: d.statusNote, statusBy: d.statusBy,
+  id: d.id, groupId: d.groupId, version: d.version, docType: d.docType, typeLabel: d.uploaderType === 'forwarder' ? forwarderDocLabel(d.docType) : crDocLabel(d.docType), title: d.title, filename: d.filename, mime: d.mime, sizeBytes: d.sizeBytes,
+  sha256: d.sha256, uploaderType: d.uploaderType, uploaderName: d.uploaderName, sharedWithBroker: d.sharedWithBroker, sharedWithTransporter: d.sharedWithTransporter, sharedWithWarehouse: d.sharedWithWarehouse, sharedWithForwarder: d.sharedWithForwarder, status: d.status, statusNote: d.statusNote, statusBy: d.statusBy,
   statusAt: d.statusAt, supersededById: d.supersededById, scanStatus: d.scanStatus, createdAt: d.createdAt,
 });
 
@@ -537,7 +537,7 @@ export async function shipmentDetail(p: Principal, shipmentId: string) {
   const transport = forBroker ? await transportForBroker(s.id) : undefined;
   const brokerTransportEvents = new Set(['transport.picked_up', 'transport.in_transit', 'transport.arrived_destination', 'transport.presented_for_handover', 'transport.handover_recorded', 'transport.handover_acknowledged', 'transport.handover_disputed', 'transport.handover_resolved', 'transport.completed', 'transport.document', 'transport.document_version']);
   const evs = forBroker
-    ? events.filter((e) => !hiddenForBroker.has(e.eventType) && (!e.documentId || visibleDocIds.has(e.documentId)) && (!e.eventType.startsWith('transport.') || (transport && brokerTransportEvents.has(e.eventType) && (!e.eventType.startsWith('transport.document') || (e.documentId && visibleDocIds.has(e.documentId))))))
+    ? events.filter((e) => !hiddenForBroker.has(e.eventType) && !/^(tracking\.|integration\.|forwarder\.(message|invit|withdrawn|document_(un)?shared))/.test(e.eventType) && (!e.documentId || visibleDocIds.has(e.documentId)) && (!e.eventType.startsWith('transport.') || (transport && brokerTransportEvents.has(e.eventType) && (!e.eventType.startsWith('transport.document') || (e.documentId && visibleDocIds.has(e.documentId))))))
     : events;
   const currentDocs = visibleDocs.filter((d) => d.status !== 'superseded');
   const ms = CUSTOMS_MILESTONES.map((def) => {

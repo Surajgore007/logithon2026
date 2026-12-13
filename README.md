@@ -96,6 +96,21 @@ Stack: Express 5 + Drizzle (PGlite in development, PostgreSQL via `DATABASE_URL`
 - **Customs Broker:** sees a read-only transport summary only when the exporter shares it, and sees a transport document only if the exporter shares that document.
 - **Not built:** GPS tracking, telematics, E-Way Bill or LR generation, and any government verification of vehicles or drivers. The `transporter_profiles` and `transporter_fleet` tables from an earlier iteration are unused.
 
+## Freight forwarder / carrier, importer tracking, insights and integrations
+
+**Forwarder / carrier** (`/forwarder-invite`, `/forwarder`): same link → emailed 6-digit code → restricted session model as the other partners (`forwarder-access.ts`, cookie `sl_forwarder`). The exporter states whether the party acts as forwarder/NVOCC, carrier, or both, and its responsibilities. The partner accepts/rejects, records the booking (append-only versions; a change needs a reason), reports milestones (booking → gate-in → loaded → departed → arrived → delivered; departure needs a booking, arrival needs a departure; idempotent), and uploads only the document types that fit the mode and role (HBL/MBL/sea waybill for sea, HAWB/MAWB for air). Exporter documents reach the forwarder only through "Share with forwarder". Everything is labelled *Forwarder / carrier reported* or *Evidence attached*.
+
+**Importer tracking** (`/track#token`): a separate read-only link, not a partner session. Only the token hash is stored; regenerating or disabling it invalidates the old link. The exporter chooses what is visible (milestones, schedule, exceptions, cargo, document names, partner names) and can preview it. Commercial values, contacts, remarks and downloads are never exposed.
+
+**Insights** (`/insights`): operations and partner performance computed from recorded rows only. Averages need at least 3 observations; below that the UI says "not enough data". Metric definitions are shown next to the numbers.
+
+**Integrations** (`/integrations`):
+- *Signed inbound webhook*: `POST /api/integrations-inbound/webhook` with `X-CargoSync-Timestamp` and `X-CargoSync-Signature` = hex HMAC-SHA256 of `timestamp.rawBody`. Needs `INTEGRATION_WEBHOOK_SECRET`. Events are deduplicated by provider + event id.
+- *DCSA Track & Trace adapter*: pulls `/events` by booking, B/L or container reference. Needs `DCSA_TNT_BASE_URL` and `DCSA_TNT_API_KEY`; the scheduler syncs every 30 minutes. **Built from the public standard; not tested against a live carrier.**
+- *Government systems*: ICEGATE, DGFT and ULIP are listed as **not integrated**. No open third-party API was found (ULIP needs registration, use-case review and an NDA). Customs progress stays Customs Broker-reported with evidence.
+
+Migration `0005_forwarder_tracking_integrations.sql` is additive only.
+
 ## Customs Broker registry: what the data is
 
 - **Source.** Mumbai Customs Zone-I publishes **no machine-readable master list** of brokers; its "List of CB" page holds only a few notices. The registry is therefore built from the **titles of dated public notices** (suspension, continuation, revocation of suspension, validity extension, show-cause, adjudication, and so on).

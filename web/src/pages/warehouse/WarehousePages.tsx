@@ -117,7 +117,7 @@ export function WarehouseWorkspacePage() {
       fd.append('file', docFile!);
       fd.append('docType', docType);
       if (docTitle.trim()) fd.append('title', docTitle.trim());
-      return api('/warehouse/documents', { body: fd });
+      return api('/warehouse/documents', { method: 'POST', form: fd });
     },
     onSuccess: () => {
       setDocFile(null);

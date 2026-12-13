@@ -16,6 +16,10 @@ import { BrokerInvite } from '@/pages/broker/BrokerInvite';
 import { BrokerWorkspace } from '@/pages/broker/BrokerWorkspace';
 import { TransporterWorkspacePage } from '@/pages/transporter/TransporterPages';
 import { WarehouseWorkspacePage } from '@/pages/warehouse/WarehousePages';
+import { ForwarderWorkspacePage } from '@/pages/forwarder/ForwarderPages';
+import { TrackPage } from '@/pages/track/TrackPage';
+import { AnalyticsPage } from '@/pages/exporter/AnalyticsPage';
+import { IntegrationsPage } from '@/pages/exporter/IntegrationsPage';
 
 function RequireExporter({ children }: { children: React.ReactNode }) {
   const { me, loading } = useAuth();
@@ -55,6 +59,9 @@ export function App() {
       {/* Warehouse / CFS: no account – link entry with an emailed code, then a restricted one-assignment workspace. */}
       <Route path="/warehouse-invite" element={<BrokerInvite kind="warehouse" />} />
       <Route path="/warehouse" element={<WarehouseWorkspacePage />} />
+      <Route path="/forwarder-invite" element={<BrokerInvite kind="forwarder" />} />
+      <Route path="/forwarder" element={<ForwarderWorkspacePage />} />
+      <Route path="/track" element={<TrackPage />} />
 
       <Route path="/" element={<HomeGate />}>
         <Route index element={<Overview />} />
@@ -71,6 +78,8 @@ export function App() {
         <Route path="/shipments/:id" element={<ControlRoom />} />
         <Route path="/shipments/:id/edit" element={<ShipmentForm />} />
         <Route path="/company" element={<CompanyProfile />} />
+        <Route path="/insights" element={<AnalyticsPage />} />
+        <Route path="/integrations" element={<IntegrationsPage />} />
       </Route>
       <Route path="*" element={<NotFound />} />
       </Routes>

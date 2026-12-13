@@ -36,6 +36,13 @@
       "when": 1797100000000,
       "tag": "0004_warehouse_cfs",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797120797033,
+      "tag": "0005_forwarder_tracking_integrations",
+      "breakpoints": true
     }
   ]
 }

@@ -851,6 +851,8 @@ export const crDocuments = pgTable('cr_documents', {
   sharedWithWarehouse: boolean('shared_with_warehouse').notNull().default(false),
   transportAssignmentId: text('transport_assignment_id'),
   warehouseAssignmentId: text('warehouse_assignment_id'),
+  sharedWithForwarder: boolean('shared_with_forwarder').notNull().default(false),
+  forwarderAssignmentId: text('forwarder_assignment_id'),
   status: text('status').notNull().default('uploaded'), // uploaded | awaiting_review | reviewed | correction_requested | accepted | superseded
   statusNote: text('status_note'),
   statusBy: text('status_by'),
@@ -1338,3 +1340,163 @@ export const warehouseMessages = pgTable('warehouse_messages', {
   body: text('body').notNull(),
   createdAt: created(),
 }, (t) => [index('wmsg_asg_idx').on(t.assignmentId)]);
+
+// ── Freight Forwarder / Carrier Partner Workspace ────────────────────────
+
+export const forwarderAssignments = pgTable('forwarder_assignments', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  exporterOrgId: text('exporter_org_id').notNull(),
+  status: text('status').notNull().default('invited'),
+  companyName: text('company_name').notNull(),
+  contactName: text('contact_name').notNull(),
+  email: text('email').notNull(),
+  mobile: text('mobile'),
+  role: text('role').notNull(), // forwarder | carrier | forwarder_and_carrier
+  scope: jsonb('scope').$type<string[]>().notNull(),
+  carrierName: text('carrier_name'),
+  bookingInstructions: text('booking_instructions'),
+  responseNote: text('response_note'),
+  respondedByName: text('responded_by_name'),
+  respondedAt: ts('responded_at'),
+  closedReason: text('closed_reason'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => [
+  index('fasg_ship_idx').on(t.shipmentId),
+  uniqueIndex('fasg_one_active_uq').on(t.shipmentId).where(sql`status in ('invited','awaiting_response','accepted')`),
+]);
+
+export const forwarderInvitations = pgTable('forwarder_invitations', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => forwarderAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  email: text('email').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  delivery: text('delivery').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  firstOpenedAt: ts('first_opened_at'),
+  otpHash: text('otp_hash'),
+  otpExpiresAt: ts('otp_expires_at'),
+  otpAttempts: integer('otp_attempts').notNull().default(0),
+  otpSentAt: ts('otp_sent_at'),
+  firstAcceptedAt: ts('first_accepted_at'),
+  revokedAt: ts('revoked_at'),
+  linkSharedAt: ts('link_shared_at'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('finv_token_uq').on(t.tokenHash), index('finv_asg_idx').on(t.assignmentId)]);
+
+export const forwarderSessions = pgTable('forwarder_sessions', {
+  id: text('id').primaryKey(),
+  invitationId: text('invitation_id').notNull().references(() => forwarderInvitations.id),
+  assignmentId: text('assignment_id').notNull().references(() => forwarderAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastSeenAt: ts('last_seen_at'),
+  ip: text('ip'),
+  userAgent: text('user_agent'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('fsess_token_uq').on(t.tokenHash)]);
+
+/** Append-only booking versions: a change is a new row that supersedes the previous one. */
+export const forwarderBookings = pgTable('forwarder_bookings', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => forwarderAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  version: integer('version').notNull(),
+  bookingRef: text('booking_ref').notNull(),
+  carrierName: text('carrier_name'),
+  vesselName: text('vessel_name'),
+  voyageNo: text('voyage_no'),
+  flightNo: text('flight_no'),
+  portOfLoading: text('port_of_loading'),
+  portOfDischarge: text('port_of_discharge'),
+  etd: text('etd'),
+  eta: text('eta'),
+  cutoffAt: text('cutoff_at'),
+  containerInfo: text('container_info'),
+  remarks: text('remarks'),
+  changeReason: text('change_reason'),
+  recordedByName: text('recorded_by_name').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('fbook_ver_uq').on(t.assignmentId, t.version)]);
+
+export const forwarderMilestones = pgTable('forwarder_milestones', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => forwarderAssignments.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  type: text('type').notNull(),
+  occurredAt: ts('occurred_at').notNull(),
+  recordedAt: created(),
+  location: text('location'),
+  remarks: text('remarks'),
+  documentId: text('document_id'),
+  idempotencyKey: text('idempotency_key'),
+  source: text('source').notNull(), // forwarder_reported | forwarder_evidence
+  recordedByName: text('recorded_by_name').notNull(),
+}, (t) => [index('fms_asg_idx').on(t.assignmentId), uniqueIndex('fms_idem_uq').on(t.assignmentId, t.idempotencyKey)]);
+
+export const forwarderMessages = pgTable('forwarder_messages', {
+  id: text('id').primaryKey(),
+  assignmentId: text('assignment_id').notNull().references(() => forwarderAssignments.id),
+  kind: text('kind').notNull().default('message'),
+  authorType: text('author_type').notNull(),
+  authorName: text('author_name').notNull(),
+  body: text('body').notNull(),
+  createdAt: created(),
+}, (t) => [index('fmsg_asg_idx').on(t.assignmentId)]);
+
+// ── Importer read-only tracking ──────────────────────────────────────────
+
+/** A read-only link for the overseas buyer. Separate from partner sessions; no operational access. */
+export const trackingLinks = pgTable('tracking_links', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  exporterOrgId: text('exporter_org_id').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  importerName: text('importer_name'),
+  share: jsonb('share').$type<Record<string, boolean>>().notNull(),
+  documentIds: jsonb('document_ids').$type<string[]>().notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  lastViewedAt: ts('last_viewed_at'),
+  viewCount: integer('view_count').notNull().default(0),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('trk_token_uq').on(t.tokenHash), index('trk_ship_idx').on(t.shipmentId)]);
+
+// ── External integrations ────────────────────────────────────────────────
+
+/** A shipment reference the exporter asked us to follow with an external provider. */
+export const integrationSubscriptions = pgTable('integration_subscriptions', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  orgId: text('org_id').notNull(),
+  provider: text('provider').notNull(),
+  referenceType: text('reference_type').notNull(),
+  reference: text('reference').notNull(),
+  status: text('status').notNull().default('active'), // active | paused | error
+  lastSyncAt: ts('last_sync_at'),
+  lastError: text('last_error'),
+  createdBy: text('created_by').notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex('isub_uq').on(t.shipmentId, t.provider, t.referenceType, t.reference)]);
+
+/** Events received from external providers (pulled or pushed). Deduplicated by provider + external id. */
+export const externalEvents = pgTable('external_events', {
+  id: text('id').primaryKey(),
+  subscriptionId: text('subscription_id').references(() => integrationSubscriptions.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  provider: text('provider').notNull(),
+  dedupeKey: text('dedupe_key').notNull(),
+  eventType: text('event_type').notNull(),
+  description: text('description').notNull(),
+  location: text('location'),
+  occurredAt: ts('occurred_at'),
+  payload: jsonb('payload'),
+  receivedAt: created(),
+}, (t) => [uniqueIndex('xev_dedupe_uq').on(t.provider, t.dedupeKey), index('xev_ship_idx').on(t.shipmentId)]);

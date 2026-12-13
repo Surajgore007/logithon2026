@@ -9,7 +9,9 @@ import { storage } from '../../platform/storage';
 import { findUserWithOrg } from '../auth/repository';
 import { brokerFromCookie } from './broker-access';
 import { docForPrincipal } from './service';
-import type { Actor, Principal, TransporterPrincipal, WarehousePrincipal } from './context';
+import type { Actor, ForwarderPrincipal, Principal, TransporterPrincipal, WarehousePrincipal } from './context';
+import { docForForwarder } from './forwarder';
+import { forwarderFromCookie } from './forwarder-access';
 import { docForTransporter } from './transport';
 import { transporterFromCookie } from './transport-access';
 import { docForWarehouse } from './warehouse';
@@ -36,7 +38,9 @@ export function signFileLink(p: Actor, documentId: string, mode: 'inline' | 'att
         ? `t:${p.sessionId}`
         : p.type === 'warehouse'
           ? `w:${p.sessionId}`
-          : `b:${p.sessionId}`;
+          : p.type === 'forwarder'
+            ? `f:${p.sessionId}`
+            : `b:${p.sessionId}`;
   const claims: LinkClaims = { d: documentId, p: actorTag, x: Date.now() + config.fileLinkSeconds * 1000, m: mode };
   const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
   return { url: `/api/files/${body}.${hmacSha256(secret(), body)}`, expiresAt: new Date(claims.x) };
@@ -44,7 +48,7 @@ export function signFileLink(p: Actor, documentId: string, mode: 'inline' | 'att
 
 const denied = () => new AppError(403, 'link_invalid', 'This download link has expired or is not valid. Open the document again from the shipment page.');
 
-export async function serveSignedFile(token: string, res: Response, brokerCookie: string | undefined, transportCookie?: string, warehouseCookie?: string) {
+export async function serveSignedFile(token: string, res: Response, brokerCookie: string | undefined, transportCookie?: string, warehouseCookie?: string, forwarderCookie?: string) {
   const [body, sig] = token.split('.');
   if (!body || !sig || !safeEqual(sig, hmacSha256(secret(), body))) throw denied();
   let claims: LinkClaims;
@@ -75,8 +79,15 @@ export async function serveSignedFile(token: string, res: Response, brokerCookie
     const w = await warehouseFromCookie(warehouseCookie);
     if (w && w.sessionId === claims.p.slice(2)) warehouse = w;
   }
-  if (!principal && !transporter && !warehouse) throw denied();
-  const d = transporter
+  let forwarder: ForwarderPrincipal | null = null;
+  if (claims.p.startsWith('f:')) {
+    const fw = await forwarderFromCookie(forwarderCookie);
+    if (fw && fw.sessionId === claims.p.slice(2)) forwarder = fw;
+  }
+  if (!principal && !transporter && !warehouse && !forwarder) throw denied();
+  const d = forwarder
+    ? await docForForwarder(forwarder, claims.d).catch(() => null)
+    : transporter
     ? await docForTransporter(transporter, claims.d).catch(() => null)
     : warehouse
       ? await docForWarehouse(warehouse, claims.d).catch(() => null)

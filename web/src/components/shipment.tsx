@@ -30,6 +30,9 @@ export const sourceLabel = (s: string, actorType?: string) => {
   if (s === 'transporter_evidence') return 'Evidence attached by transporter';
   if (s === 'warehouse_reported') return 'Warehouse reported';
   if (s === 'warehouse_evidence') return 'Evidence attached by warehouse';
+  if (s === 'forwarder_reported') return 'Forwarder / carrier reported';
+  if (s === 'forwarder_evidence') return 'Evidence attached by forwarder / carrier';
+  if (s === 'external_provider') return 'External provider reported';
   if (s === 'handover_disputed') return 'Handover disputed';
   if (s === 'receiving_party_ack') return 'Receiving party acknowledged';
   if (s === 'system' || actorType === 'system') return 'System';
@@ -275,6 +278,11 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
     onSuccess: () => invalidate(),
     onError: (e) => toast.error(e),
   });
+  const shareF = useMutation({
+    mutationFn: (d: Doc) => api(`/cr/documents/${d.id}/forwarder-sharing`, { method: 'PATCH', body: { shared: !d.sharedWithForwarder } }),
+    onSuccess: () => invalidate(),
+    onError: (e) => toast.error(e),
+  });
   const shareW = useMutation({
     mutationFn: (d: Doc) => api(`/cr/documents/${d.id}/warehouse-sharing`, { method: 'PATCH', body: { shared: !d.sharedWithWarehouse } }),
     onSuccess: () => invalidate(),
@@ -316,6 +324,7 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && (d.sharedWithBroker ? <Badge tone="info">Shared with broker</Badge> : <Badge>Private</Badge>)}
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithTransporter && <Badge tone="info">Shared with transporter</Badge>}
                       {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithWarehouse && <Badge tone="info">Shared with warehouse</Badge>}
+                      {viewer === 'exporter' && d.uploaderType === 'exporter' && d.sharedWithForwarder && <Badge tone="info">Shared with forwarder</Badge>}
                       {d.uploaderType === 'broker' && <Badge tone="info">Uploaded by broker</Badge>}
                       {d.uploaderType === 'transporter' && <Badge tone="info">Uploaded by transporter</Badge>}
                       {d.uploaderType === 'warehouse' && <Badge tone="info">Uploaded by warehouse</Badge>}
@@ -373,6 +382,9 @@ export function DocumentsPanel({ viewer, detail }: { viewer: Viewer; detail: Shi
                         </Button>
                         <Button size="sm" variant="ghost" loading={shareW.isPending && shareW.variables?.id === d.id} onClick={() => shareW.mutate(d)}>
                           {d.sharedWithWarehouse ? 'Stop sharing with warehouse' : 'Share with warehouse'}
+                        </Button>
+                        <Button size="sm" variant="ghost" loading={shareF.isPending && shareF.variables?.id === d.id} onClick={() => shareF.mutate(d)}>
+                          {d.sharedWithForwarder ? 'Stop sharing with forwarder' : 'Share with forwarder'}
                         </Button>
                       </>
                     )}

@@ -1,3 +1,4 @@
+import { syncAllDue } from '../modules/controlroom/external';
 import { and, eq, gt, inArray, lt } from 'drizzle-orm';
 import { CUTOFF_LABELS, CUTOFF_WARNING_HOURS, CutoffStatus, docTypeLabel, type CutoffKind } from '@softlink/shared';
 import { db, tx } from '../db/client';
@@ -247,6 +248,7 @@ const RULES: [string, (now: Date) => Promise<number>][] = [
   ['documents', missingDocumentRule],
   ['escalation', escalateStale],
   ['deadlocks', () => deadlockRule()],
+  ['integrations', () => syncAllDue()],
 ];
 
 export async function runSchedulerOnce(now = new Date()) {

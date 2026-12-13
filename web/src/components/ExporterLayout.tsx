@@ -21,6 +21,8 @@ interface Notification {
 const exporterNav = [
   { to: '/', label: 'Overview', end: true },
   { to: '/shipments', label: 'Shipments' },
+  { to: '/insights', label: 'Insights' },
+  { to: '/integrations', label: 'Integrations' },
   { to: '/company', label: 'Company profile' },
 ];
 
@@ -83,7 +85,7 @@ export function ExporterLayout() {
         <Outlet />
       </main>
       <footer className="mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">
-        This platform records coordination between you, your Customs Broker and your transporter. It does not file Shipping Bills, connect to ICEGATE or issue customs decisions. <Link to="/privacy" className="underline">Privacy notice</Link>
+        This platform records coordination between you and your logistics partners. It does not file Shipping Bills, connect to ICEGATE or issue customs decisions. <Link to="/privacy" className="underline">Privacy notice</Link>
       </footer>
     </div>
   );
