@@ -76,24 +76,24 @@ export function Overview() {
         </Card>
       ) : (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="space-y-6">
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             {(
               [
-                ['Active shipments', d.counts.active, '/shipments?status=active', PackageCheck, 'text-teal-700 bg-teal-50'],
-                ['Drafts', d.counts.drafts, '/shipments?status=draft', FileEdit, 'text-slate-700 bg-slate-100'],
-                ['Need your action', d.counts.needAction, '/shipments?status=action', AlertTriangle, d.counts.needAction > 0 ? 'text-amber-700 bg-amber-50' : 'text-slate-500 bg-slate-100'],
+                ['Active shipments', d.counts.active, '/shipments?status=active', PackageCheck, 'text-[#2f7d5c] bg-[#2f7d5c]/10'],
+                ['Drafts', d.counts.drafts, '/shipments?status=draft', FileEdit, 'text-[#12314f] bg-[#12314f]/[0.08]'],
+                ['Need your action', d.counts.needAction, '/shipments?status=action', AlertTriangle, d.counts.needAction > 0 ? 'text-[#99712f] bg-[#99712f]/12' : 'text-[#708090] bg-[#ece6d8]'],
               ] as const
             ).map(([label, n, to, Icon, iconCls]) => (
               <Link
                 key={label}
                 to={to}
-                className="group flex items-center justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(11,19,36,0.04)] transition hover:border-slate-300 hover:shadow-sm"
+                className="group flex items-center justify-between rounded-2xl border border-[#12314f]/10 bg-[#fbf9f3] p-5 shadow-[0_1px_2px_rgba(21,36,46,0.05),0_8px_20px_-14px_rgba(21,36,46,0.1)] transition hover:-translate-y-0.5 hover:border-[#12314f]/25"
               >
                 <div>
-                  <p className="text-xs font-medium text-slate-500">{label}</p>
-                  <p className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#0b1324]">{n}</p>
+                  <p className="mono-label text-[10px] text-[#708090]">{label}</p>
+                  <p className="mt-1.5 font-display text-3xl font-normal tracking-tight text-[#0a1e32]">{n}</p>
                 </div>
-                <span className={`grid size-10 place-items-center rounded-xl ${iconCls}`}>
+                <span className={`grid size-11 place-items-center rounded-xl ${iconCls}`}>
                   <Icon className="size-5" />
                 </span>
               </Link>

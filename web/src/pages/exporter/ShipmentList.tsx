@@ -57,7 +57,7 @@ export function ShipmentList() {
               role="tab"
               aria-selected={filter === k}
               onClick={() => setParams(k === 'all' ? {} : { status: k })}
-              className={cx('rounded-full border px-3 py-1 text-sm', filter === k ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}
+              className={cx('cursor-pointer rounded-full border px-3.5 py-1.5 font-mono text-[11px] font-medium tracking-wider uppercase transition', filter === k ? 'border-[#12314f] bg-[#12314f] text-[#fbf9f3]' : 'border-[#12314f]/20 bg-[#fbf9f3] text-[#41525f] hover:border-[#12314f]')}
             >
               {l}
             </button>
@@ -96,9 +96,9 @@ export function ShipmentList() {
             const leo = s.customs.find((c) => c.type === 'leo');
             return (
               <li key={s.id}>
-                <Link to={`/shipments/${s.id}`} className="block rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(11,19,36,0.03)] transition hover:border-slate-300 hover:shadow-sm">
+                <Link to={`/shipments/${s.id}`} className="block rounded-2xl border border-[#12314f]/10 bg-[#fbf9f3] p-4 shadow-[0_1px_2px_rgba(21,36,46,0.04)] transition hover:-translate-y-0.5 hover:border-[#12314f]/25 hover:shadow-md">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-[#0b1324]">{s.ref}</span>
+                    <span className="font-mono text-sm font-semibold text-[#0a1e32]">{s.ref}</span>
                     {s.status === 'draft' ? <Badge>Draft</Badge> : s.status === 'completed' ? <Badge tone="success" dot>Completed</Badge> : <Badge tone="info" dot>Active</Badge>}
                     {s.openRequests > 0 && <Badge tone="warning">{s.openRequests} open request{s.openRequests > 1 ? 's' : ''}</Badge>}
                     {s.correctionsRequested > 0 && <Badge tone="warning">Correction requested</Badge>}

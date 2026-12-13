@@ -45,26 +45,26 @@ export function ControlRoom() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-[#0b1324] p-5 text-white shadow-sm sm:p-6">
+      <div className="rounded-2xl border border-[#12314f]/20 bg-[#0a1e32] p-5 text-[#fbf9f3] shadow-[0_16px_40px_-16px_rgba(10,30,50,0.45)] sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs text-slate-400">
-              <Link to="/shipments" className="underline hover:text-white">Shipments</Link> / <span className="font-mono text-slate-300">{s.ref}</span>
+            <p className="text-xs text-[#f4f1e9]/65">
+              <Link to="/shipments" className="underline hover:text-white">Shipments</Link> / <span className="font-mono text-[#b58c46]">{s.ref}</span>
             </p>
-            <h1 className="mt-1.5 flex flex-wrap items-center gap-2.5 font-display text-2xl font-semibold tracking-tight text-white">
+            <h1 className="mt-1.5 flex flex-wrap items-center gap-2.5 font-display text-2xl font-normal tracking-tight text-[#fbf9f3] sm:text-3xl">
               <span className="font-mono">{s.ref}</span>
               <Badge tone={st[0]} dot>{st[1]}</Badge>
             </h1>
-            <p className="mt-1.5 text-sm text-slate-300">
-              {s.goodsDescription ?? 'No goods description yet'} · {[s.originCountry, s.destCountry].filter(Boolean).join(' → ') || 'route not set'}
+            <p className="mt-1.5 text-sm text-[#f4f1e9]/80">
+              {s.goodsDescription ?? 'No goods description yet'}
               {s.mode && ` · ${modeLabel(s.mode)}`}
             </p>
-            <p className="mt-1 text-xs text-slate-400">Last updated {fmtDateTime(s.updatedAt)}{q.isFetching && ' · syncing…'}</p>
+            <p className="mt-1 font-mono text-[11px] text-[#f4f1e9]/55">Last updated {fmtDateTime(s.updatedAt)}{q.isFetching && ' · syncing…'}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link to={`/shipments/${s.id}/edit`}>
-              <Button variant="secondary" className="border-slate-700 bg-slate-900/70 text-white hover:bg-slate-800">
-                <Pencil className="size-4" /> Edit details
+              <Button variant="secondary" className="border-[#f4f1e9]/25 bg-[#f4f1e9]/10 text-[#fbf9f3] hover:bg-[#f4f1e9]/20">
+                <Pencil className="size-3.5" /> Edit details
               </Button>
             </Link>
             {s.status === 'draft' && <DraftActions detail={d} />}
@@ -72,31 +72,43 @@ export function ControlRoom() {
           </div>
         </div>
 
-        {/* Multi-partner journey strip with animated route line */}
-        <div className="relative mt-5 border-t border-slate-800 pt-5">
-          <svg viewBox="0 0 800 18" className="mb-3 hidden h-4 w-full lg:block" aria-hidden>
-            <line x1="60" y1="9" x2="740" y2="9" stroke="#1e293b" strokeWidth="2" />
-            <line x1="60" y1="9" x2="740" y2="9" stroke="#14b8a6" strokeWidth="2" strokeDasharray="6 6" opacity="0.65" />
-          </svg>
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            {journey.map((step) => {
-              const Icon = step.icon;
-              return (
-                <div key={step.label} className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-[#111c33] px-3 py-2.5 transition-colors hover:border-teal-500/40">
-                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-slate-800 text-teal-300">
-                    <Icon className="size-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <StatusDot tone={step.tone} pulse={step.tone === 'info' || step.tone === 'warning'} />
-                      <p className="text-xs font-semibold text-white">{step.label}</p>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">{step.sub}</p>
-                  </div>
-                </div>
-              );
-            })}
+        {/* Animated Brass Route Flow Line */}
+        <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-[#f4f1e9]/12 bg-[#f4f1e9]/[0.04] px-4 py-3">
+          <div className="min-w-0">
+            <p className="mono-label text-[9px] text-[#f4f1e9]/55">Origin</p>
+            <p className="truncate font-display text-base text-[#fbf9f3]">{s.originCountry ?? 'India'}{s.loadingPort ? ` · ${s.loadingPort}` : ''}</p>
           </div>
+          <div className="relative mx-2 hidden h-6 flex-1 sm:block" aria-hidden>
+            <svg viewBox="0 0 260 20" className="h-full w-full" preserveAspectRatio="none">
+              <line x1="0" y1="10" x2="260" y2="10" stroke="rgba(244,241,233,0.18)" strokeWidth="1.5" />
+              <line x1="0" y1="10" x2="260" y2="10" stroke="#b58c46" strokeWidth="1.8" strokeDasharray="5 5" className="dash-flow" />
+            </svg>
+          </div>
+          <div className="min-w-0 text-right">
+            <p className="mono-label text-[9px] text-[#f4f1e9]/55">Destination</p>
+            <p className="truncate font-display text-base text-[#fbf9f3]">{s.destCountry ?? 'Not set'}{s.destPort ? ` · ${s.destPort}` : ''}</p>
+          </div>
+        </div>
+
+        {/* Multi-partner journey strip */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {journey.map((step) => {
+            const Icon = step.icon;
+            return (
+              <div key={step.label} className="flex items-start gap-2.5 rounded-xl border border-[#f4f1e9]/12 bg-[#f4f1e9]/[0.05] px-3 py-2.5 transition-colors hover:border-[#b58c46]/50">
+                <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-[#12314f] text-[#b58c46]">
+                  <Icon className="size-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <StatusDot tone={step.tone} pulse={step.tone === 'info' || step.tone === 'warning'} />
+                    <p className="text-xs font-semibold text-[#fbf9f3]">{step.label}</p>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-[#f4f1e9]/65">{step.sub}</p>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -216,8 +228,8 @@ function ReadinessCard({ detail }: { detail: ShipmentDetail }) {
         </div>
       }
     >
-      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-        <div className="h-full bg-slate-900 transition-all" style={{ width: `${Math.round((ready / checks.length) * 100)}%` }} />
+      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-[#ece6d8]">
+        <div className="h-full bg-[#99712f] transition-all" style={{ width: `${Math.round((ready / checks.length) * 100)}%` }} />
       </div>
       <ul className="space-y-1.5 text-sm">
         {checks.map((c) => (

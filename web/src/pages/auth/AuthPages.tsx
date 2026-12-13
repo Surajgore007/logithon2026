@@ -6,17 +6,17 @@ import { CargoSyncMark, Button, Field, Input, Notice } from '@/components/ui';
 
 function Shell({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center bg-[#faf9f6] px-4 py-10">
+    <div className="flex min-h-full flex-col items-center justify-center bg-[#f4f1e9] px-4 py-10">
       <Link to="/" className="mb-6">
         <CargoSyncMark />
       </Link>
-      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
-        <h1 className="font-display text-xl font-semibold text-[#0b1324]">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
+      <div className="w-full max-w-md rounded-2xl border border-[#12314f]/12 bg-[#fbf9f3] p-6 shadow-[0_12px_32px_-16px_rgba(21,36,46,0.16)] sm:p-7">
+        <h1 className="font-display text-2xl font-normal text-[#0a1e32]">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-[#41525f]">{subtitle}</p>}
         <div className="mt-5">{children}</div>
       </div>
-      {footer && <div className="mt-4 text-sm text-slate-600">{footer}</div>}
-      <p className="mt-8 max-w-md text-center text-xs text-slate-500">
+      {footer && <div className="mt-4 text-sm text-[#41525f]">{footer}</div>}
+      <p className="mt-8 max-w-md text-center text-xs text-[#708090]">
         For Indian exporters and their logistics partners. Not affiliated with CBIC, Indian Customs or ICEGATE. <Link to="/privacy" className="underline">Privacy notice</Link>
       </p>
     </div>

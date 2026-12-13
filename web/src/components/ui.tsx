@@ -6,35 +6,31 @@ import { errorMessage } from '@/lib/api';
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 export { cx };
 
-// ── brand mark ──
+// ── brand mark (Harbour Blue + Brass bridge arc + Fraunces editorial wordmark) ──
 export function CargoSyncMark({ size = 'md', dark = false }: { size?: 'sm' | 'md'; dark?: boolean }) {
+  const s = size === 'sm' ? 24 : 28;
   return (
-    <span className="inline-flex items-center gap-2.5">
-      <span
-        className={cx(
-          'relative grid place-items-center rounded-lg font-display font-bold tracking-tight shadow-xs',
-          size === 'sm' ? 'size-7 text-xs' : 'size-8 text-sm',
-          dark ? 'bg-teal-500 text-slate-950' : 'bg-[#0b1324] text-white',
-        )}
-      >
-        CS
-        <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-teal-400 ring-2 ring-[#0b1324]" aria-hidden />
-      </span>
-      <span className={cx('font-display font-semibold tracking-tight', size === 'sm' ? 'text-sm' : 'text-base', dark ? 'text-white' : 'text-[#0b1324]')}>
-        CargoSync
+    <span className="inline-flex items-center gap-2.5 select-none">
+      <svg width={s} height={s} viewBox="0 0 32 32" fill="none" aria-hidden>
+        <path d="M3 21 C10 11, 22 11, 29 21" stroke={dark ? '#b58c46' : '#99712f'} strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M6 25h20" stroke={dark ? '#fbf9f3' : '#12314f'} strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M10 25v-5.6M22 25v-5.6" stroke={dark ? '#fbf9f3' : '#12314f'} strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+      <span className={cx('font-display font-medium tracking-tight', size === 'sm' ? 'text-lg' : 'text-xl', dark ? 'text-[#fbf9f3]' : 'text-[#0a1e32]')}>
+        Cargo<span className={cx('italic font-normal', dark ? 'text-[#b58c46]' : 'text-[#99712f]')}>Sync</span>
       </span>
     </span>
   );
 }
 
-// ── buttons ──
+// ── buttons (pill radius, Harbour Blue & Brass) ──
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'teal';
 const variants: Record<Variant, string> = {
-  primary: 'bg-[#0b1324] text-white shadow-xs hover:bg-[#16233d] active:scale-[0.99] disabled:bg-slate-400',
-  teal: 'bg-teal-700 text-white shadow-xs hover:bg-teal-800 active:scale-[0.99] disabled:bg-teal-400',
-  secondary: 'border border-slate-300/90 bg-white text-slate-800 shadow-2xs hover:border-slate-400 hover:bg-slate-50/80 active:scale-[0.99] disabled:text-slate-400',
-  danger: 'border border-red-300 bg-white text-red-700 hover:bg-red-50 active:scale-[0.99] disabled:text-red-300',
-  ghost: 'text-slate-700 hover:bg-slate-200/60 disabled:text-slate-400',
+  primary: 'bg-[#12314f] text-[#fbf9f3] shadow-[0_10px_24px_-10px_rgba(18,49,79,0.55)] hover:bg-[#1c4369] hover:-translate-y-px active:translate-y-0 disabled:bg-slate-400',
+  teal: 'bg-[#99712f] text-white shadow-[0_10px_24px_-10px_rgba(153,113,47,0.55)] hover:bg-[#7e5c26] hover:-translate-y-px active:translate-y-0 disabled:bg-amber-300',
+  secondary: 'border border-[#12314f]/25 bg-[#fbf9f3] text-[#15242e] hover:border-[#12314f] hover:bg-[#12314f]/[0.06] disabled:text-slate-400',
+  danger: 'border border-[#a44034]/35 bg-[#fbf9f3] text-[#a44034] hover:bg-[#a44034]/10 disabled:opacity-50',
+  ghost: 'text-[#41525f] hover:bg-[#12314f]/[0.07] hover:text-[#12314f] disabled:text-slate-400',
 };
 export function Button({ variant = 'primary', loading, size = 'md', className, children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean; size?: 'sm' | 'md' }) {
   return (
@@ -43,8 +39,8 @@ export function Button({ variant = 'primary', loading, size = 'md', className, c
       {...rest}
       disabled={disabled || loading}
       className={cx(
-        'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b1324] disabled:cursor-not-allowed',
-        size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-4 py-2 text-sm',
+        'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full font-semibold transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#99712f] disabled:cursor-not-allowed',
+        size === 'sm' ? 'px-3.5 py-1.5 text-xs' : 'px-5 py-2 text-sm',
         variants[variant],
         className,
       )}
@@ -60,18 +56,18 @@ export function Field({ label, hint, error, required, children, className }: { l
   const id = useId();
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1.5 block text-xs font-semibold tracking-wide text-slate-700">
+      <label htmlFor={id} className="mb-1.5 block text-xs font-semibold tracking-wide text-[#41525f]">
         {label}
-        {required && <span className="ml-0.5 text-red-600" aria-hidden>*</span>}
+        {required && <span className="ml-0.5 text-[#a44034]" aria-hidden>*</span>}
       </label>
       {children(id)}
-      {hint && !error && <p className="mt-1.5 text-xs text-slate-500">{hint}</p>}
-      {error && <p className="mt-1.5 text-xs font-medium text-red-700" role="alert">{error}</p>}
+      {hint && !error && <p className="mt-1.5 text-xs text-[#708090]">{hint}</p>}
+      {error && <p className="mt-1.5 text-xs font-medium text-[#a44034]" role="alert">{error}</p>}
     </div>
   );
 }
 const inputCls =
-  'w-full rounded-lg border border-slate-300/90 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs outline-none transition placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-100 disabled:text-slate-500 aria-[invalid=true]:border-red-500';
+  'w-full rounded-xl border border-[#12314f]/20 bg-[#fbf9f3] px-3.5 py-2 text-sm text-[#15242e] outline-none transition placeholder:text-[#708090]/75 focus:border-[#99712f] focus:bg-white focus:ring-2 focus:ring-[#99712f]/20 disabled:bg-[#ece6d8]/70 disabled:text-[#708090] aria-[invalid=true]:border-[#a44034]';
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={cx(inputCls, p.className)} />;
 export const Textarea = (p: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={cx(inputCls, p.className)} />;
 export const Select = ({ children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => (
@@ -83,10 +79,10 @@ export const Select = ({ children, ...p }: SelectHTMLAttributes<HTMLSelectElemen
 // ── layout pieces ──
 export function Card({ title, actions, children, className, id }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string }) {
   return (
-    <section id={id} className={cx('rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_3px_rgba(11,19,36,0.04)]', className)}>
+    <section id={id} className={cx('rounded-2xl border border-[#12314f]/10 bg-[#fbf9f3] shadow-[0_1px_2px_rgba(21,36,46,0.05),0_8px_24px_-14px_rgba(21,36,46,0.1)]', className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-          {title && <h2 className="font-display text-sm font-semibold text-[#0b1324]">{title}</h2>}
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#12314f]/10 px-5 py-3.5">
+          {title && <h2 className="font-display text-base font-medium text-[#0a1e32]">{title}</h2>}
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
@@ -97,10 +93,10 @@ export function Card({ title, actions, children, className, id }: { title?: Reac
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-[#12314f]/10 pb-5">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0b1324]">{title}</h1>
-        {subtitle && <div className="mt-1 text-sm text-slate-600">{subtitle}</div>}
+        <h1 className="font-display text-2xl font-normal tracking-tight text-[#0a1e32] sm:text-3xl">{title}</h1>
+        {subtitle && <div className="mt-1 text-sm text-[#41525f]">{subtitle}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -108,16 +104,16 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
 }
 
 const tones = {
-  neutral: 'bg-slate-100 text-slate-700 ring-slate-200/80',
-  info: 'bg-sky-50 text-sky-900 ring-sky-200/80',
-  success: 'bg-teal-50 text-teal-900 ring-teal-200/90',
-  warning: 'bg-amber-50 text-amber-950 ring-amber-200/90',
-  danger: 'bg-red-50 text-red-900 ring-red-200/90',
+  neutral: 'bg-[#fbf9f3] text-[#41525f] border-[#12314f]/20',
+  info: 'bg-[#12314f]/[0.075] text-[#12314f] border-[#12314f]/25',
+  success: 'bg-[#2f7d5c]/10 text-[#2f7d5c] border-[#2f7d5c]/30',
+  warning: 'bg-[#a86f1d]/12 text-[#a86f1d] border-[#a86f1d]/30',
+  danger: 'bg-[#a44034]/10 text-[#a44034] border-[#a44034]/30',
 };
 export type Tone = keyof typeof tones;
 
 export function StatusDot({ tone = 'success', pulse = false }: { tone?: Tone; pulse?: boolean }) {
-  const bg = { neutral: 'bg-slate-400', info: 'bg-sky-500', success: 'bg-teal-600', warning: 'bg-amber-500', danger: 'bg-red-600' }[tone];
+  const bg = { neutral: 'bg-[#708090]', info: 'bg-[#12314f]', success: 'bg-[#2f7d5c]', warning: 'bg-[#99712f]', danger: 'bg-[#a44034]' }[tone];
   return (
     <span className="relative inline-flex size-2 shrink-0" aria-hidden>
       {pulse && <span className={cx('absolute inline-flex h-full w-full animate-ping rounded-full opacity-60', bg)} />}
@@ -127,7 +123,7 @@ export function StatusDot({ tone = 'success', pulse = false }: { tone?: Tone; pu
 }
 
 export const Badge = ({ tone = 'neutral', dot, children }: { tone?: Tone; dot?: boolean; children: ReactNode }) => (
-  <span className={cx('inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', tones[tone])}>
+  <span className={cx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase whitespace-nowrap', tones[tone])}>
     {dot && <StatusDot tone={tone} />}
     {children}
   </span>
@@ -136,13 +132,13 @@ export const Badge = ({ tone = 'neutral', dot, children }: { tone?: Tone; dot?: 
 export function Notice({ tone = 'info', title, children }: { tone?: Exclude<Tone, 'neutral'>; title?: ReactNode; children?: ReactNode }) {
   const Icon = { info: Info, success: CheckCircle2, warning: AlertTriangle, danger: XCircle }[tone];
   const box = {
-    info: 'border-sky-200 bg-sky-50/70 text-sky-950',
-    success: 'border-teal-200 bg-teal-50/70 text-teal-950',
-    warning: 'border-amber-300/80 bg-amber-50/80 text-amber-950',
-    danger: 'border-red-300/80 bg-red-50/80 text-red-950',
+    info: 'border-[#12314f]/20 bg-[#12314f]/[0.05] text-[#15242e]',
+    success: 'border-[#2f7d5c]/30 bg-[#2f7d5c]/10 text-[#15242e]',
+    warning: 'border-[#a86f1d]/35 bg-[#a86f1d]/10 text-[#15242e]',
+    danger: 'border-[#a44034]/35 bg-[#a44034]/10 text-[#a44034]',
   }[tone];
   return (
-    <div className={cx('flex gap-2.5 rounded-lg border p-3.5 text-sm', box)} role={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}>
+    <div className={cx('flex gap-2.5 rounded-xl border p-3.5 text-sm', box)} role={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}>
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0 space-y-1">
         {title && <p className="font-semibold">{title}</p>}
@@ -153,14 +149,13 @@ export function Notice({ tone = 'info', title, children }: { tone?: Exclude<Tone
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cx('animate-pulse rounded-lg bg-slate-200/70', className)} aria-hidden />;
+  return <div className={cx('animate-pulse rounded-xl bg-[#e4dcc9]/60', className)} aria-hidden />;
 }
 
 export function CardSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Skeleton className="h-24" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Skeleton className="h-24" />
         <Skeleton className="h-24" />
         <Skeleton className="h-24" />
@@ -172,8 +167,8 @@ export function CardSkeleton() {
 
 export const Spinner = ({ label = 'Loading…' }: { label?: string }) => (
   <div className="space-y-4 py-4" role="status" aria-label={label}>
-    <div className="flex items-center justify-center gap-2 py-4 text-sm text-slate-500">
-      <Loader2 className="size-4 animate-spin text-teal-700" aria-hidden /> {label}
+    <div className="flex items-center justify-center gap-2 py-4 text-sm text-[#708090]">
+      <Loader2 className="size-4 animate-spin text-[#99712f]" aria-hidden /> {label}
     </div>
     <CardSkeleton />
   </div>
@@ -195,9 +190,9 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 }
 
 export const Empty = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => (
-  <div className="rounded-xl border border-dashed border-slate-300 bg-[#faf9f6]/60 px-6 py-10 text-center">
-    <p className="font-display text-sm font-semibold text-[#0b1324]">{title}</p>
-    {children && <div className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-slate-600">{children}</div>}
+  <div className="rounded-2xl border border-dashed border-[#12314f]/25 bg-[#f4f1e9]/60 px-6 py-10 text-center">
+    <p className="font-display text-base font-medium text-[#0a1e32]">{title}</p>
+    {children && <div className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[#41525f]">{children}</div>}
     {action && <div className="mt-4">{action}</div>}
   </div>
 );
@@ -207,8 +202,8 @@ export function DL({ items }: { items: [string, ReactNode][] }) {
     <dl className="grid grid-cols-1 gap-x-6 gap-y-3.5 sm:grid-cols-2">
       {items.map(([k, v]) => (
         <div key={k} className="min-w-0">
-          <dt className="text-xs font-medium text-slate-500">{k}</dt>
-          <dd className="mt-0.5 text-sm break-words text-slate-900">{v === null || v === undefined || v === '' ? <span className="text-slate-400">Not provided</span> : v}</dd>
+          <dt className="mono-label text-[10px] text-[#708090]">{k}</dt>
+          <dd className="mt-1 text-sm break-words text-[#15242e]">{v === null || v === undefined || v === '' ? <span className="text-[#708090]/70">Not provided</span> : v}</dd>
         </div>
       ))}
     </dl>
@@ -232,18 +227,18 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
         e.preventDefault();
         onClose();
       }}
-      className={cx('m-auto w-[calc(100%-1.5rem)] rounded-xl border border-slate-200 bg-white p-0 shadow-2xl backdrop:bg-[#0b1324]/50 backdrop:backdrop-blur-[2px]', wide ? 'max-w-2xl' : 'max-w-lg')}
+      className={cx('m-auto w-[calc(100%-1.5rem)] rounded-2xl border border-[#12314f]/15 bg-[#fbf9f3] p-0 shadow-2xl backdrop:bg-[#0a1e32]/50 backdrop:backdrop-blur-[2px]', wide ? 'max-w-2xl' : 'max-w-lg')}
     >
       {open && (
         <div className="flex max-h-[90vh] flex-col">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-            <h2 className="font-display text-base font-semibold text-[#0b1324]">{title}</h2>
-            <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
+          <div className="flex items-center justify-between border-b border-[#12314f]/10 px-5 py-3.5">
+            <h2 className="font-display text-lg font-medium text-[#0a1e32]">{title}</h2>
+            <button type="button" onClick={onClose} className="rounded-full p-1.5 text-[#708090] transition hover:bg-[#12314f]/10 hover:text-[#12314f]" aria-label="Close">
               <X className="size-4" />
             </button>
           </div>
           <div className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
+          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-[#12314f]/10 px-5 py-3">{footer}</div>}
         </div>
       )}
     </dialog>
@@ -275,10 +270,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               initial={{ opacity: 0, y: 12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.18 }}
+              transition={{ duration: 0.2 }}
               className={cx(
-                'w-full max-w-sm rounded-lg px-3.5 py-2.5 text-sm font-medium text-white shadow-lg',
-                t.tone === 'danger' ? 'bg-red-700' : t.tone === 'success' ? 'bg-teal-800' : 'bg-[#0b1324]',
+                'w-full max-w-sm rounded-xl border px-4 py-2.5 text-sm font-medium text-[#fbf9f3] shadow-lg',
+                t.tone === 'danger' ? 'border-[#a44034] bg-[#a44034]' : t.tone === 'success' ? 'border-[#2f7d5c] bg-[#2f7d5c]' : 'border-[#12314f] bg-[#12314f]',
               )}
             >
               {t.text}

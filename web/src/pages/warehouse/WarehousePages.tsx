@@ -160,19 +160,19 @@ export function WarehouseWorkspacePage() {
   const awaiting = a.status === 'invited' || a.status === 'awaiting_response';
 
   return (
-    <div className="min-h-full bg-[#faf9f6]">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+    <div className="min-h-full bg-[#f4f1e9]">
+      <header className="sticky top-0 z-30 border-b border-[#12314f]/15 bg-[#0a1e32] text-[#fbf9f3]">
         <div className="mx-auto flex h-15 max-w-4xl items-center justify-between gap-3 px-4">
           <div className="flex min-w-0 items-center gap-3">
             <CargoSyncMark size="sm" dark />
-            <div className="min-w-0 border-l border-slate-700 pl-3 leading-tight">
-              <p className="truncate font-mono text-sm font-semibold text-white">{s.ref} <span className="font-sans font-normal text-slate-300">· {a.facilityName}</span></p>
-              <p className="truncate text-xs text-slate-400">Warehouse / CFS Workspace · {d.me.name}</p>
+            <div className="min-w-0 border-l border-[#f4f1e9]/15 pl-3 leading-tight">
+              <p className="truncate font-mono text-sm font-semibold text-[#fbf9f3]">{s.ref} <span className="font-sans font-normal text-[#f4f1e9]/75">· {a.facilityName}</span></p>
+              <p className="truncate text-xs text-[#f4f1e9]/60">Warehouse / CFS Workspace · {d.me.name}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <Badge tone={accepted ? 'success' : 'info'}>{(WAREHOUSE_ASSIGNMENT_STATUSES as Record<string, string>)[a.status] ?? a.status}</Badge>
-            <Button variant="ghost" size="sm" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => void logout()}>
+            <Button variant="ghost" size="sm" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => void logout()}>
               Sign out
             </Button>
           </div>

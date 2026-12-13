@@ -66,27 +66,27 @@ export function BrokerWorkspace() {
   );
 
   return (
-    <div className="min-h-full bg-[#faf9f6] pb-20 md:pb-6">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+    <div className="min-h-full bg-[#f4f1e9] pb-20 md:pb-6">
+      <header className="sticky top-0 z-30 border-b border-[#12314f]/15 bg-[#0a1e32] text-[#fbf9f3]">
         <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3">
           <CargoSyncMark size="sm" dark />
-          <div className="min-w-0 flex-1 border-l border-slate-700 pl-3">
-            <p className="truncate font-mono text-sm font-semibold text-white">
-              {s.ref} <span className="font-sans font-normal text-slate-300">· {d.exporterName}</span>
+          <div className="min-w-0 flex-1 border-l border-[#f4f1e9]/15 pl-3">
+            <p className="truncate font-mono text-sm font-semibold text-[#fbf9f3]">
+              {s.ref} <span className="font-sans font-normal text-[#f4f1e9]/75">· {d.exporterName}</span>
             </p>
-            <p className="truncate text-xs text-slate-400">
+            <p className="truncate text-xs text-[#f4f1e9]/60">
               Customs Broker workspace · {d.me.name}, {d.me.businessName}
             </p>
           </div>
-          <Button size="sm" variant="ghost" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
+          <Button size="sm" variant="ghost" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out">
             <LogOut className="size-4" /> <span className="hidden sm:inline">Sign out</span>
           </Button>
         </div>
-        <nav className="mx-auto hidden max-w-4xl gap-1 px-4 pb-2.5 md:flex" aria-label="Workspace">
+        <nav className="mx-auto hidden max-w-4xl gap-1.5 px-4 pb-2.5 md:flex" aria-label="Workspace">
           {TABS.map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setTab(k)} className={cx('cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium transition', tab === k ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white')}>
+            <button key={k} type="button" onClick={() => setTab(k)} className={cx('cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition', tab === k ? 'bg-[#99712f] text-white' : 'text-[#f4f1e9]/75 hover:bg-white/10 hover:text-white')}>
               {l}
-              {k === 'requests' && d.requests.filter((r) => r.status === 'responded').length > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{d.requests.filter((r) => r.status === 'responded').length}</span>}
+              {k === 'requests' && d.requests.filter((r) => r.status === 'responded').length > 0 && <span className="ml-1.5 rounded-full bg-[#b58c46] px-1.5 text-[10px] text-white">{d.requests.filter((r) => r.status === 'responded').length}</span>}
             </button>
           ))}
         </nav>

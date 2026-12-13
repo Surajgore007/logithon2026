@@ -59,12 +59,12 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
   });
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-center bg-[#faf9f6] px-4 py-10">
+    <div className="flex min-h-full flex-col items-center justify-center bg-[#f4f1e9] px-4 py-10">
       <div className="mb-6 flex flex-col items-center gap-1.5">
         <CargoSyncMark />
-        <span className="text-xs font-medium text-slate-500">{K.title}</span>
+        <span className="mono-label text-[10px] text-[#708090]">{K.title}</span>
       </div>
-      <div className="w-full max-w-md rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+      <div className="w-full max-w-md rounded-2xl border border-[#12314f]/12 bg-[#fbf9f3] p-6 shadow-[0_12px_32px_-16px_rgba(21,36,46,0.16)]">
         {!token && (
           <Notice tone="warning" title="Invitation link needed">
             Open the complete link from the invitation email you received from the exporter. If you were signed in before, your session may have ended – open the invitation link again.

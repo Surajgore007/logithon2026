@@ -43,15 +43,15 @@ export function TransporterWorkspacePage() {
   }
   const d = q.data!;
   return (
-    <div className="min-h-full bg-[#faf9f6]">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
+    <div className="min-h-full bg-[#f4f1e9]">
+      <header className="sticky top-0 z-30 border-b border-[#12314f]/15 bg-[#0a1e32] text-[#fbf9f3]">
         <div className="mx-auto flex h-15 max-w-3xl items-center gap-3 px-4">
           <CargoSyncMark size="sm" dark />
-          <div className="min-w-0 flex-1 border-l border-slate-700 pl-3 leading-tight">
-            <p className="flex items-center gap-1.5 truncate font-mono text-sm font-semibold text-white"><Truck className="size-4 text-teal-400" /> {d.shipment.ref}</p>
-            <p className="truncate text-xs text-slate-400">{d.me.name}, {d.me.businessName} · for {d.exporterName}</p>
+          <div className="min-w-0 flex-1 border-l border-[#f4f1e9]/15 pl-3 leading-tight">
+            <p className="flex items-center gap-1.5 truncate font-mono text-sm font-semibold text-[#fbf9f3]"><Truck className="size-4 text-[#b58c46]" /> {d.shipment.ref}</p>
+            <p className="truncate text-xs text-[#f4f1e9]/60">{d.me.name}, {d.me.businessName} · for {d.exporterName}</p>
           </div>
-          <Button size="sm" variant="ghost" className="text-slate-300 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
+          <Button size="sm" variant="ghost" className="text-[#f4f1e9]/80 hover:bg-white/10 hover:text-white" onClick={() => logout.mutate()} loading={logout.isPending} aria-label="Sign out"><LogOut className="size-4" /></Button>
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-3 py-4">

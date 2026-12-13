@@ -733,7 +733,8 @@ export function Timeline({ viewer, detail }: { viewer: Viewer; detail: ShipmentD
         <Empty title="No activity yet">Actions by you and your broker are recorded here with who did what and when.</Empty>
       ) : (
         <>
-          <ol className="relative space-y-4 border-l border-slate-200 pl-4">
+          <div className="scrollbar-thin max-h-[480px] overflow-y-auto pr-2">
+            <ol className="relative space-y-4 border-l border-[#12314f]/20 pl-4">
             {shown.map((e) => {
               const doc = e.documentId ? detail.documents.find((d) => d.id === e.documentId) : null;
               return (
@@ -763,6 +764,7 @@ export function Timeline({ viewer, detail }: { viewer: Viewer; detail: ShipmentD
               );
             })}
           </ol>
+          </div>
           {events.length > 25 && (
             <Button size="sm" variant="ghost" className="mt-3" onClick={() => setAll(!all)}>
               {all ? 'Show recent only' : `Show all ${events.length} events`}

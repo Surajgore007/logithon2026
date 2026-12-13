@@ -31,13 +31,13 @@ export function ExporterLayout() {
   const nav = exporterNav;
   const [menu, setMenu] = useState(false);
   return (
-    <div className="min-h-full bg-[#faf9f6]">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1324] text-white">
-        <div className="mx-auto flex h-15 max-w-6xl items-center gap-5 px-4 sm:px-6">
+    <div className="min-h-full bg-[#f4f1e9]">
+      <header className="sticky top-0 z-30 border-b border-[#12314f]/12 bg-[#f4f1e9]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-5 px-4 sm:px-6">
           <Link to="/" aria-label="CargoSync home">
-            <CargoSyncMark size="sm" dark />
+            <CargoSyncMark size="sm" />
           </Link>
-          <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+          <nav className="hidden items-center gap-1.5 md:flex" aria-label="Main">
             {nav.map((n) => (
               <NavLink
                 key={n.to}
@@ -45,8 +45,8 @@ export function ExporterLayout() {
                 end={n.end}
                 className={({ isActive }) =>
                   cx(
-                    'rounded-lg px-3 py-1.5 text-sm font-medium transition',
-                    isActive ? 'bg-white/12 text-white' : 'text-slate-300 hover:bg-white/6 hover:text-white',
+                    'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                    isActive ? 'bg-[#12314f] text-[#fbf9f3]' : 'text-[#41525f] hover:bg-[#12314f]/[0.07] hover:text-[#12314f]',
                   )
                 }
               >
@@ -57,31 +57,31 @@ export function ExporterLayout() {
           <div className="ml-auto flex items-center gap-3">
             <Notifications base="/cr" />
             <div className="hidden text-right text-xs leading-tight sm:block">
-              <div className="font-medium text-white">{me?.name}</div>
-              <div className="text-slate-400">{me?.org.name}</div>
+              <div className="font-semibold text-[#0a1e32]">{me?.name}</div>
+              <div className="text-[#708090]">{me?.org.name}</div>
             </div>
-            <button type="button" onClick={() => void logout()} className="hidden rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white md:block" title="Sign out" aria-label="Sign out">
+            <button type="button" onClick={() => void logout()} className="hidden rounded-full p-2 text-[#41525f] transition hover:bg-[#12314f]/10 hover:text-[#12314f] md:block" title="Sign out" aria-label="Sign out">
               <LogOut className="size-4" />
             </button>
-            <button type="button" className="rounded-lg p-2 text-slate-200 hover:bg-white/10 md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
+            <button type="button" className="rounded-full p-2 text-[#12314f] hover:bg-[#12314f]/10 md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
               {menu ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
           </div>
         </div>
         {menu && (
-          <nav className="border-t border-slate-800 bg-[#111c33] px-4 py-2 md:hidden" aria-label="Main">
+          <nav className="border-t border-[#12314f]/10 bg-[#fbf9f3] px-4 py-2 md:hidden" aria-label="Main">
             {nav.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} onClick={() => setMenu(false)} className="block rounded-lg px-3 py-2 text-sm text-slate-200 hover:bg-white/10">
+              <NavLink key={n.to} to={n.to} end={n.end} onClick={() => setMenu(false)} className="block rounded-xl px-3 py-2 text-sm font-medium text-[#15242e] hover:bg-[#12314f]/[0.06]">
                 {n.label}
               </NavLink>
             ))}
-            <button type="button" onClick={() => void logout()} className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-300 hover:bg-white/10">
+            <button type="button" onClick={() => void logout()} className="block w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-[#41525f] hover:bg-[#12314f]/[0.06]">
               Sign out
             </button>
           </nav>
         )}
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {me?.isDemo && (
           <p role="note" className="mb-5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
             Demo account – the company, partners, shipments and documents here are fictional sample data, not real customer activity. Partner contacts use example addresses that cannot receive email.
