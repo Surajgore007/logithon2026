@@ -35,20 +35,24 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
   const [token] = useState(() => takeToken(kind));
   const nav = useNavigate();
   const [code, setCode] = useState('');
-  const [sent, setSent] = useState<{ sentTo: string; note: string | null } | null>(null);
+  const [sent, setSent] = useState<{ sentTo: string; note: string | null; redirected?: boolean } | null>(null);
   useEffect(() => {
     if (window.location.hash) window.history.replaceState(null, '', K.path);
   }, [K.path]);
   const open = useQuery({
     queryKey: ['invite-open', kind],
-    queryFn: () => api<{ sentTo: string; expiresAt: string; emailMode: string }>(`${K.api}/open`, { body: { token }, anonymous: true }),
+    queryFn: () => api<{ sentTo: string; expiresAt: string; emailMode: string; redirected?: boolean }>(`${K.api}/open`, { body: { token }, anonymous: true }),
     enabled: !!token,
     retry: false,
     staleTime: Infinity,
   });
   const send = useMutation({
-    mutationFn: () => api<{ sentTo: string; note: string | null }>(`${K.api}/send-code`, { body: { token }, anonymous: true }),
+    mutationFn: () => api<{ sentTo: string; note: string | null; redirected?: boolean }>(`${K.api}/send-code`, { body: { token }, anonymous: true }),
     onSuccess: (r) => setSent(r),
+    // A code sent moments ago (double click, page reload, slow email) is still valid: show the code box anyway.
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 429 && open.data) setSent({ sentTo: open.data.sentTo, note: null, redirected: open.data.redirected });
+    },
   });
   const verify = useMutation({
     mutationFn: () => api(`${K.api}/verify`, { body: { token, code: code.trim() }, anonymous: true }),
@@ -83,7 +87,16 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
                 {kind === 'broker' ? 'You have been invited to a shipment' : kind === 'warehouse' ? 'You have a Warehouse / CFS assignment' : kind === 'forwarder' ? 'You have a freight booking request' : 'You have a transport request'}
               </h1>
               <p className="mt-1 text-sm text-slate-600">
-                To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>. The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
+                {open.data.redirected ? (
+                  <>
+                    To protect the exporter&apos;s documents we send a one-time code by email. This server is in email test mode, so every code goes to the platform inbox <b>{open.data.sentTo}</b>.
+                  </>
+                ) : (
+                  <>
+                    To protect the exporter&apos;s documents, we first confirm that you have access to the invited email address <b>{open.data.sentTo}</b>.
+                  </>
+                )}{' '}
+                The invitation is valid until {fmtDateTime(open.data.expiresAt)}.
               </p>
             </div>
             {!sent ? (
@@ -92,6 +105,9 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
                 <Button className="w-full" onClick={() => send.mutate()} loading={send.isPending}>
                   Email me a one-time code
                 </Button>
+                <button type="button" className="w-full text-center text-sm text-[#12314f] underline" onClick={() => setSent({ sentTo: open.data.sentTo, note: null, redirected: open.data.redirected })}>
+                  I already have a code
+                </button>
               </>
             ) : (
               <form
@@ -102,7 +118,7 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
                 }}
               >
                 <Notice tone={sent.note ? 'warning' : 'success'}>
-                  {sent.note ?? `A 6-digit code was sent to ${sent.sentTo}. It is valid for 10 minutes.`}
+                  {sent.note ?? `A 6-digit code was sent to ${sent.sentTo}${sent.redirected ? ' (email test mode inbox)' : ''}. It is valid for 10 minutes – the latest code is the one that works.`}
                   {sent.note && (
                     <>
                       {' '}
@@ -122,7 +138,7 @@ export function BrokerInvite({ kind = 'broker' }: { kind?: Kind }) {
                 <Button variant="ghost" className="w-full" onClick={() => send.mutate()} loading={send.isPending}>
                   Send a new code
                 </Button>
-                {send.isError && <Notice tone="danger">{errorMessage(send.error)}</Notice>}
+                {send.isError && <Notice tone={send.error instanceof ApiError && send.error.status === 429 ? 'warning' : 'danger'}>{errorMessage(send.error)}</Notice>}
               </form>
             )}
             <p className="text-xs text-slate-500">

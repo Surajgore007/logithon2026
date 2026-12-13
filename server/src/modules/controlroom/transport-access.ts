@@ -50,7 +50,7 @@ async function loadInvitation(token: string) {
 export async function openTransportInvitation(token: string) {
   const { inv } = await loadInvitation(token);
   if (!inv.firstOpenedAt) await db().update(transportInvitations).set({ firstOpenedAt: new Date() }).where(eq(transportInvitations.id, inv.id));
-  return { sentTo: maskEmail(inv.email), expiresAt: inv.expiresAt, emailMode: channelModes().email };
+  return { sentTo: maskEmail(config.mailOverrideTo || inv.email), expiresAt: inv.expiresAt, emailMode: channelModes().email, redirected: !!config.mailOverrideTo };
 }
 
 /** Step 2 – email a 6-digit code to the invited address. */
@@ -69,7 +69,7 @@ export async function sendTransportCode(token: string) {
     body: `Your one-time code for the shipment transport workspace is ${code}.\n\nIt is valid for ${OTP_MINUTES} minutes. If you did not request it, ignore this email.`,
   });
   const mode = channelModes().email;
-  return { sentTo: maskEmail(inv.email), mode, note: mode === 'dev_outbox' ? 'Development server: the code was written to the dev outbox, not emailed.' : null };
+  return { sentTo: maskEmail(config.mailOverrideTo || inv.email), mode, redirected: !!config.mailOverrideTo, note: mode === 'dev_outbox' ? 'Development server: the code was written to the dev outbox, not emailed.' : null };
 }
 
 /** Step 3 – verify the code and start a restricted session for this one assignment. */

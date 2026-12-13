@@ -50,7 +50,7 @@ async function loadInvitation(token: string) {
 export async function openWarehouseInvitation(token: string) {
   const { inv } = await loadInvitation(token);
   if (!inv.firstOpenedAt) await db().update(warehouseInvitations).set({ firstOpenedAt: new Date() }).where(eq(warehouseInvitations.id, inv.id));
-  return { sentTo: maskEmail(inv.email), expiresAt: inv.expiresAt, emailMode: channelModes().email };
+  return { sentTo: maskEmail(config.mailOverrideTo || inv.email), expiresAt: inv.expiresAt, emailMode: channelModes().email, redirected: !!config.mailOverrideTo };
 }
 
 export async function sendWarehouseCode(token: string) {
@@ -70,7 +70,7 @@ export async function sendWarehouseCode(token: string) {
     body: `Your one-time code for the Warehouse / CFS shipment workspace is ${code}.\n\nIt is valid for ${OTP_MINUTES} minutes. If you did not request it, ignore this email.`,
   });
   const mode = channelModes().email;
-  return { sentTo: maskEmail(inv.email), mode, note: mode === 'dev_outbox' ? 'Development server: the code was written to the dev outbox, not emailed.' : null };
+  return { sentTo: maskEmail(config.mailOverrideTo || inv.email), mode, redirected: !!config.mailOverrideTo, note: mode === 'dev_outbox' ? 'Development server: the code was written to the dev outbox, not emailed.' : null };
 }
 
 export async function verifyWarehouseCode(token: string, code: string, meta: { ip?: string; userAgent?: string }) {
