@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, AlertCircle, FileCheck2, Layers, Pencil, Sparkles, Truck, Warehouse } from 'lucide-react';
 import { CR_FIELD_LABELS } from '@softlink/shared';
@@ -19,13 +19,82 @@ import { TrackingSection } from './TrackingSection';
 import { ShipmentIntegrations } from './IntegrationsPage';
 
 const STATUS: Record<string, ['neutral' | 'info' | 'success', string]> = { draft: ['neutral', 'Draft'], active: ['info', 'Active'], completed: ['success', 'Completed'] };
+const TAB_TARGETS: Record<string, string> = {
+  documents: 'documents',
+  plan: 'customs',
+  tasks: 'activity',
+  queries: 'requests',
+  info: 'conversations',
+  handovers: 'transport',
+  partners: 'broker',
+  exceptions: 'activity',
+  promises: 'trust',
+};
 
 export function ControlRoom() {
   const { id } = useParams();
+  const location = useLocation();
+  const focusedLocation = useRef<string | null>(null);
   const q = useQuery({ queryKey: ['shipment', id], queryFn: () => api<ShipmentDetail>(`/cr/shipments/${id}`), refetchInterval: LIVE_MS });
   // Every hook runs before the early returns below, in the same order on every render.
   const trQ = useQuery({ queryKey: ['transport-cr', id], queryFn: () => api<{ active: { assignment: { status: string; businessName: string } } | null }>(`/cr/shipments/${id}/transport`), refetchInterval: LIVE_MS });
   const whQ = useQuery({ queryKey: ['warehouse-cr', id], queryFn: () => api<{ active: { assignment: { status: string; facilityName: string } } | null }>(`/cr/shipments/${id}/warehouse`), refetchInterval: LIVE_MS });
+  useEffect(() => {
+    if (!q.data) return;
+    const tab = new URLSearchParams(location.search).get('tab');
+    let targetId = location.hash.slice(1);
+    try {
+      targetId = decodeURIComponent(targetId);
+    } catch {
+      return;
+    }
+    targetId ||= tab ? TAB_TARGETS[tab] ?? '' : '';
+    if (!targetId) return;
+    const locationKey = `${location.key}:${location.pathname}:${location.search}:${location.hash}`;
+    if (focusedLocation.current === locationKey) return;
+
+    let attempts = 0;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let focusedTarget: HTMLElement | null = null;
+    let previousTabIndex: string | null = null;
+    const focusTarget = () => {
+      const target = document.getElementById(targetId);
+      if (!target && attempts++ < 20) {
+        timeout = setTimeout(focusTarget, 100);
+        return;
+      }
+      if (!target) {
+        focusedLocation.current = locationKey;
+        return;
+      }
+
+      focusedLocation.current = locationKey;
+      focusedTarget = target;
+      previousTabIndex = target.getAttribute('tabindex');
+      target.setAttribute('tabindex', '-1');
+      target.classList.add('notification-target');
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+      timeout = setTimeout(() => {
+        target.classList.remove('notification-target');
+        if (previousTabIndex === null) target.removeAttribute('tabindex');
+        else target.setAttribute('tabindex', previousTabIndex);
+        focusedTarget = null;
+      }, 2200);
+    };
+
+    const frame = requestAnimationFrame(focusTarget);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timeout) clearTimeout(timeout);
+      if (focusedTarget) {
+        focusedTarget.classList.remove('notification-target');
+        if (previousTabIndex === null) focusedTarget.removeAttribute('tabindex');
+        else focusedTarget.setAttribute('tabindex', previousTabIndex);
+      }
+    };
+  }, [location.hash, location.key, location.pathname, location.search, q.data]);
+
   if (q.isLoading) return <Spinner />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const d = q.data!;

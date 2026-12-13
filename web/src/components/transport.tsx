@@ -229,39 +229,44 @@ export function TransportWorkspace({ viewer, d, queryKey }: { viewer: TViewer; d
             <Empty title="No transport updates yet" />
           ) : (
             <ol className="space-y-2">
-              {d.milestones.map((m) => (
-                <li key={m.id} className={cx('rounded border p-2 text-sm', m.corrected ? 'border-slate-100 text-slate-400 line-through decoration-slate-300' : 'border-slate-200')}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <b>{m.label}</b>
-                    {m.correctsId && <Badge tone="info">Correction</Badge>}
-                    {m.corrected && <Badge>Corrected later</Badge>}
-                    {m.acknowledged && <Badge tone="success">Pickup acknowledged by exporter</Badge>}
-                    <Source s={m.source} />
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    Happened {fmtDateTime(m.occurredAt)} · recorded {fmtDateTime(m.recordedAt)} by {m.recordedByName}
-                    {m.location && ` · ${m.location}`}
-                    {m.packages != null && ` · ${m.packages} packages`}
-                    {m.condition && ` · condition: ${m.condition}`}
-                  </p>
-                  {m.correctionReason && <p className="text-xs text-slate-600">Reason for correction: {m.correctionReason}</p>}
-                  {m.remarks && <p className="text-xs text-slate-600">{m.remarks}</p>}
-                  {m.documentId && (
-                    <button type="button" className="text-xs underline" onClick={() => void openDoc({ id: m.documentId, filename: 'evidence' }, 'inline')}>View attached evidence</button>
-                  )}
-                  {!m.corrected && (
-                    <div className="mt-1 flex gap-2">
-                      {tr && active && <Button size="sm" variant="ghost" onClick={() => setModal({ kind: 'milestone', row: m })}>Correct</Button>}
-                      {!tr && m.type === 'picked_up' && !m.acknowledged && (
-                        <>
-                          <Button size="sm" variant="secondary" loading={act.isPending} onClick={() => act.mutate({ path: `${p.base}/milestones/${m.id}/acknowledge`, method: 'POST', ok: 'Pickup acknowledged' })}>Acknowledge pickup</Button>
-                          <Button size="sm" variant="ghost" onClick={() => setModal({ kind: 'issue', row: { category: 'cargo_discrepancy', description: `Pickup record of ${fmtDateTime(m.occurredAt)} is not correct: ` } })}>Dispute</Button>
-                        </>
-                      )}
+              {d.milestones.map((m) => {
+                const evidence = d.documents.find((doc) => doc.id === m.documentId);
+                return (
+                  <li key={m.id} className={cx('rounded border p-2 text-sm', m.corrected ? 'border-slate-100 text-slate-400 line-through decoration-slate-300' : 'border-slate-200')}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b>{m.label}</b>
+                      {m.correctsId && <Badge tone="info">Correction</Badge>}
+                      {m.corrected && <Badge>Corrected later</Badge>}
+                      {m.acknowledged && <Badge tone="success">Pickup acknowledged by exporter</Badge>}
+                      <Source s={m.source} />
                     </div>
-                  )}
-                </li>
-              ))}
+                    <p className="text-xs text-slate-600">
+                      Happened {fmtDateTime(m.occurredAt)} · recorded {fmtDateTime(m.recordedAt)} by {m.recordedByName}
+                      {m.location && ` · ${m.location}`}
+                      {m.packages != null && ` · ${m.packages} packages`}
+                      {m.condition && ` · condition: ${m.condition}`}
+                    </p>
+                    {m.correctionReason && <p className="text-xs text-slate-600">Reason for correction: {m.correctionReason}</p>}
+                    {m.remarks && <p className="text-xs text-slate-600">{m.remarks}</p>}
+                    {m.documentId && (
+                      <button type="button" className="text-xs underline" onClick={() => void openDoc({ id: m.documentId, filename: evidence?.filename ?? 'evidence' }, 'inline')}>
+                        Review attached evidence{evidence?.filename ? ` · ${evidence.filename}` : ''}
+                      </button>
+                    )}
+                    {!m.corrected && (
+                      <div className="mt-1 flex gap-2">
+                        {tr && active && <Button size="sm" variant="ghost" onClick={() => setModal({ kind: 'milestone', row: m })}>Correct</Button>}
+                        {!tr && m.type === 'picked_up' && !m.acknowledged && (
+                          <>
+                            <Button size="sm" variant="secondary" loading={act.isPending} onClick={() => act.mutate({ path: `${p.base}/milestones/${m.id}/acknowledge`, method: 'POST', ok: 'Pickup acknowledged' })}>Acknowledge pickup</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setModal({ kind: 'issue', row: { category: 'cargo_discrepancy', description: `Pickup record of ${fmtDateTime(m.occurredAt)} is not correct: ` } })}>Dispute</Button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           )}
         </Section>
@@ -432,6 +437,8 @@ function TransportModals({ modal, close, d, p, act }: { modal: null | { kind: st
   const a = d.assignment;
   const k = modal?.kind;
   const row = modal?.row;
+  const toast = useToast();
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const myDocs = d.documents.filter((x) => x.uploaderType === 'transporter' && x.status !== 'superseded');
   const submit = (path: string, body: unknown, ok: string) => act.mutate({ path, body, ok, done: close });
   const DocPick = () => (
@@ -447,7 +454,7 @@ function TransportModals({ modal, close, d, p, act }: { modal: null | { kind: st
   const footer = (form: string, label: string) => (
     <>
       <Button variant="secondary" onClick={close}>Cancel</Button>
-      <Button type="submit" form={form} loading={act.isPending}>{label}</Button>
+      <Button type="submit" form={form} loading={act.isPending || uploadingEvidence}>{uploadingEvidence ? 'Uploading photo…' : label}</Button>
     </>
   );
 
@@ -511,10 +518,38 @@ function TransportModals({ modal, close, d, p, act }: { modal: null | { kind: st
         <form
           id="f-ms"
           className="space-y-3"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            const v = fd(e);
-            submit(`${p.base}/milestones`, { ...v, type: row ? row.type : v.type, occurredAt: iso(v.occurredAt!), packages: num(v.packages), correctsId: row?.id ?? null }, row ? 'Correction saved' : 'Update recorded');
+            const form = new FormData(e.currentTarget);
+            const photo = form.get('photoEvidence');
+            form.delete('photoEvidence');
+            const v = Object.fromEntries(form) as Record<string, string>;
+            const type = row ? row.type : v.type!;
+            let documentId = v.documentId || null;
+
+            if (photo instanceof File && photo.size > 0) {
+              const label = TRANSPORT_MILESTONES.find((m) => m.id === type)?.label ?? type;
+              const evidence = new FormData();
+              evidence.set('docType', 'transport_other');
+              evidence.set('title', `${label} photo evidence`);
+              evidence.set('file', photo);
+              setUploadingEvidence(true);
+              try {
+                const uploaded = await api<{ id: string }>(`${p.base}/documents`, { form: evidence, anonymous: p.anonymous });
+                documentId = uploaded.id;
+              } catch (error) {
+                toast.error(error);
+                return;
+              } finally {
+                setUploadingEvidence(false);
+              }
+            }
+
+            submit(
+              `${p.base}/milestones`,
+              { ...v, type, occurredAt: iso(v.occurredAt!), packages: num(v.packages), correctsId: row?.id ?? null, documentId },
+              row ? 'Correction saved' : 'Update recorded',
+            );
           }}
         >
           {!row && (
@@ -535,6 +570,11 @@ function TransportModals({ modal, close, d, p, act }: { modal: null | { kind: st
           <Field label="Remarks">{(id) => <Textarea id={id} name="remarks" />}</Field>
           {row && <Field label="Reason for correction" required>{(id) => <Input id={id} name="correctionReason" required minLength={3} />}</Field>}
           <DocPick />
+          {p.anonymous && (
+            <Field label="Upload photo evidence (optional)" hint="Attach a photo of this milestone. The exporter can review it from the shipment. This is transporter-reported evidence, not automatic verification.">
+              {(id) => <Input id={id} name="photoEvidence" type="file" accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" capture="environment" />}
+            </Field>
+          )}
           {row && <Notice tone="info">The original record stays visible and is marked as corrected.</Notice>}
         </form>
       </Modal>

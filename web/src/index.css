@@ -119,3 +119,15 @@
 .scrollbar-thin::-webkit-scrollbar-track {
   background: transparent;
 }
+
+.notification-target {
+  scroll-margin-top: 6rem;
+  outline: 3px solid transparent;
+  outline-offset: 3px;
+  animation: notification-target-highlight 2.2s ease-out;
+}
+
+@keyframes notification-target-highlight {
+  0%, 100% { outline-color: transparent; }
+  15%, 65% { outline-color: rgba(153, 113, 47, 0.75); }
+}

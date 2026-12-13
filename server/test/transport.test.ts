@@ -73,7 +73,28 @@ describe('transporter magic link', () => {
     expect(transportThread.items.map((m: { body: string }) => m.body)).toEqual(['Truck is assigned for pickup', 'Please confirm the pickup time']);
     expect((await tr.post('/api/transport/milestones').set(H).send({ type: 'picked_up', occurredAt: new Date().toISOString() })).status).toBe(409);
     expect((await tr.post('/api/transport/vehicles').set(H).send({ regNo: 'MH 04 AB 1234', category: 'hcv', ownership: 'owned', driverName: 'Suresh', driverPhone: '+919812345678' })).status).toBe(201);
-    expect((await tr.post('/api/transport/milestones').set(H).send({ type: 'picked_up', occurredAt: new Date().toISOString(), packages: 10 })).status).toBe(201);
+    const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S28AAAAASUVORK5CYII=', 'base64');
+    const evidence = await tr.post('/api/transport/documents').set(H)
+      .field('docType', 'transport_other')
+      .field('title', 'Pickup photo evidence')
+      .attach('file', photo, 'pickup.png');
+    expect(evidence.status, JSON.stringify(evidence.body)).toBe(201);
+    const pickup = await tr.post('/api/transport/milestones').set(H).send({
+      type: 'picked_up', occurredAt: new Date().toISOString(), packages: 10, documentId: evidence.body.id,
+    });
+    expect(pickup.status, JSON.stringify(pickup.body)).toBe(201);
+    expect(pickup.body.source).toBe('transporter_evidence');
+
+    const transport = await ex.get(`/cr/shipments/${shipmentId}/transport`);
+    const pickupView = transport.body.current.milestones.find((m: { id: string }) => m.id === pickup.body.id);
+    expect(pickupView.documentId).toBe(evidence.body.id);
+    expect(transport.body.current.documents.some((doc: { id: string; filename: string }) => doc.id === evidence.body.id && doc.filename === 'pickup.png')).toBe(true);
+    const signed = await ex.get(`/cr/documents/${evidence.body.id}/link?mode=inline`);
+    expect(signed.status).toBe(200);
+    const image = await request(app).get(signed.body.url);
+    expect(image.status).toBe(200);
+    expect(image.headers['content-type']).toContain('image/png');
+    expect(image.headers['content-disposition']).toContain('inline');
     const h = await tr.post('/api/transport/handover').set(H).send({ receiverName: 'CFS gate', location: 'CFS, Nhava Sheva', handedAt: new Date().toISOString(), packages: 10 });
     expect(h.status, JSON.stringify(h.body)).toBe(201);
     expect((await tr.post('/api/transport/complete').set(H).send({})).status).toBe(409);

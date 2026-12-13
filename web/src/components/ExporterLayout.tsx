@@ -10,12 +10,70 @@ import { CargoSyncMark, cx } from './ui';
 
 interface Notification {
   id: string;
+  type: string;
   severity: string;
   title: string;
   body: string | null;
   link: string | null;
+  shipmentId: string | null;
   readAt: string | null;
   createdAt: string;
+}
+
+const TAB_TARGETS: Record<string, string> = {
+  documents: 'documents',
+  plan: 'customs',
+  tasks: 'activity',
+  queries: 'requests',
+  info: 'conversations',
+  handovers: 'transport',
+  partners: 'broker',
+  exceptions: 'activity',
+  promises: 'trust',
+};
+
+function notificationTarget(n: Notification) {
+  const text = `${n.title} ${n.body ?? ''}`.toLowerCase();
+  const conversation = /message|clarification|issue|request|query|reply/.test(text);
+  if (n.type === 'document') return 'documents';
+  if (n.type === 'milestone') return 'customs';
+  if (n.type === 'transporter') return conversation ? 'conversations' : 'transport';
+  if (n.type === 'warehouse') return conversation ? 'conversations' : 'warehouse';
+  if (n.type === 'forwarder') return conversation ? 'conversations' : 'forwarder';
+  if (n.type === 'partner') {
+    if (/transport|truck|driver/.test(text)) return 'transport';
+    if (/warehouse|cfs/.test(text)) return 'warehouse';
+    if (/forwarder|carrier/.test(text)) return 'forwarder';
+    return 'broker';
+  }
+  if (n.type === 'message') return 'conversations';
+  if (n.type === 'customs_broker' && /request|query|respond|action needed/.test(text)) return 'requests';
+  if (n.type === 'customs_broker' || n.type === 'task' || n.type === 'exception') return 'activity';
+  return null;
+}
+
+function notificationHref(n: Notification) {
+  if (!n.link) return n.shipmentId ? `/shipments/${n.shipmentId}#${notificationTarget(n) ?? 'activity'}` : null;
+  if (!n.link.startsWith('/') || n.link.startsWith('//')) return null;
+  const url = new URL(n.link, window.location.origin);
+  if (url.origin !== window.location.origin) return null;
+
+  const shipmentPath = /^\/shipments\/([^/]+)$/.exec(url.pathname);
+  if (shipmentPath) {
+    const tab = url.searchParams.get('tab');
+    const target = (tab && tab !== 'partners' ? TAB_TARGETS[tab] : undefined) || notificationTarget(n) || url.hash.slice(1);
+    if (target) url.hash = target;
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
+  const supported = ['/messages', '/shipments', '/company', '/insights', '/integrations'];
+  if (supported.includes(url.pathname) || /^\/shipments\/[^/]+\/edit$/.test(url.pathname)) {
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
+  if (n.shipmentId) return `/shipments/${n.shipmentId}#${notificationTarget(n) ?? 'activity'}`;
+  if (url.pathname === '/settings/company') return '/company';
+  return '/';
 }
 
 const exporterNav = [
@@ -130,7 +188,8 @@ function Notifications({ base }: { base: string }) {
                   className={cx('block w-full border-b border-slate-100 px-3 py-2 text-left hover:bg-slate-50', !n.readAt && 'bg-blue-50/50')}
                   onClick={() => {
                     setOpen(false);
-                    if (n.link) nav(n.link);
+                    const href = notificationHref(n);
+                    if (href) nav(href);
                   }}
                 >
                   <div className="flex items-start gap-2">
