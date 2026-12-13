@@ -14,6 +14,7 @@ import { TrustPanel } from '@/components/custody';
 import { TransportSection } from './TransportSection';
 import { WarehouseSection } from './WarehouseSection';
 import { ForwarderSection } from './ForwarderSection';
+import { ConversationsSection } from './ConversationsSection';
 import { TrackingSection } from './TrackingSection';
 import { ShipmentIntegrations } from './IntegrationsPage';
 
@@ -178,6 +179,7 @@ export function ControlRoom() {
           {s.status !== 'draft' && <CustomsProgress viewer="exporter" detail={d} />}
         </div>
       </div>
+      {s.status !== 'draft' && <ConversationsSection shipmentId={s.id} />}
       {s.status !== 'draft' && <RequestsPanel viewer="exporter" detail={d} />}
       {s.status !== 'cancelled' && <TransportSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
       {s.status !== 'cancelled' && <WarehouseSection shipmentId={s.id} active={s.status === 'active' || s.status === 'completed'} dispatchPlace={s.dispatchPlace} />}
