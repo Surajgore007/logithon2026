@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquare } from 'lucide-react';
+import { FileText, MessageSquare } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api, errorMessage } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
+import { LIVE_MS } from '@/lib/hooks';
+import { useOpenDoc } from '@/components/shipment';
 import { Badge, Button, Card, Empty, ErrorState, Notice, Skeleton, Textarea } from '@/components/ui';
 
-type Item = { id: string; kind: string; authorType: string; authorName: string; body: string; title?: string | null; status?: string | null; at: string };
-type Thread = {
+export type Item = { id: string; kind: string; authorType: string; authorName: string; body: string; title?: string | null; status?: string | null; at: string; attachment?: { id: string; title: string; filename: string } };
+export type Thread = {
   key: string;
   partnerType: 'customs_broker' | 'transporter' | 'warehouse' | 'forwarder';
   partnerName: string;
@@ -17,6 +20,9 @@ type Thread = {
   awaitingExporter: boolean;
   lastAt: string | null;
   items: Item[];
+  shipmentId?: string;
+  shipmentRef?: string;
+  shipmentTitle?: string | null;
 };
 
 const PARTNER = { customs_broker: 'Customs Broker', transporter: 'Transporter', warehouse: 'Warehouse / CFS', forwarder: 'Forwarder / Carrier' } as const;
@@ -30,7 +36,7 @@ export function ConversationsSection({ shipmentId }: { shipmentId: string }) {
   const q = useQuery({
     queryKey: ['conversations', shipmentId],
     queryFn: () => api<{ threads: Thread[]; awaitingExporter: number }>(`/cr/shipments/${shipmentId}/conversations`),
-    refetchInterval: 20_000,
+    refetchInterval: LIVE_MS,
   });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const threads = q.data?.threads ?? [];
@@ -78,15 +84,19 @@ export function ConversationsSection({ shipmentId }: { shipmentId: string }) {
   );
 }
 
-function ThreadView({ shipmentId, t }: { shipmentId: string; t: Thread }) {
+export function ThreadView({ shipmentId, t }: { shipmentId: string; t: Thread }) {
   const qc = useQueryClient();
   const [body, setBody] = useState('');
+  const openDoc = useOpenDoc('exporter', shipmentId);
   const reply = useMutation({
     mutationFn: () => api(t.replyPath!, { method: 'POST', body: t.replyKind === 'request_reply' ? { body } : { body, kind: 'message' } }),
     onSuccess: () => {
       setBody('');
       void qc.invalidateQueries({ queryKey: ['conversations', shipmentId] });
-      void qc.invalidateQueries();
+      void qc.invalidateQueries({ queryKey: ['messages'] });
+      void qc.invalidateQueries({ queryKey: ['shipment', shipmentId] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['shipments'] });
     },
   });
   return (
@@ -95,6 +105,7 @@ function ThreadView({ shipmentId, t }: { shipmentId: string; t: Thread }) {
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-[#15242e]">{t.title}</p>
           <p className="text-xs text-[#708090]">{PARTNER[t.partnerType]} · {t.partnerName}</p>
+          {t.shipmentRef && <Link className="mt-1 inline-block text-xs font-medium text-[#1a6870] underline" to={`/shipments/${shipmentId}`}>Shipment {t.shipmentRef}{t.shipmentTitle ? ` · ${t.shipmentTitle}` : ''}</Link>}
         </div>
         <Badge tone={t.status === 'resolved' || t.status === 'completed' ? 'success' : 'neutral'}>{t.status.replace(/_/g, ' ')}</Badge>
       </div>
@@ -111,6 +122,11 @@ function ThreadView({ shipmentId, t }: { shipmentId: string; t: Thread }) {
                 </p>
                 {m.title && <p className="font-medium">{m.title}</p>}
                 <p className="whitespace-pre-wrap">{m.body}</p>
+                {m.attachment && (
+                  <button type="button" className={`mt-2 inline-flex items-center gap-1.5 text-xs underline ${mine ? 'text-[#fbf9f3]' : 'text-[#1a6870]'}`} onClick={() => void openDoc(m.attachment!, 'inline')}>
+                    <FileText className="size-3.5" /> {m.attachment.title || m.attachment.filename}
+                  </button>
+                )}
               </div>
             </li>
           );
@@ -125,7 +141,7 @@ function ThreadView({ shipmentId, t }: { shipmentId: string; t: Thread }) {
           }}
         >
           {reply.isError && <Notice tone="danger">{errorMessage(reply.error)}</Notice>}
-          <Textarea aria-label="Reply" rows={2} value={body} onChange={(e) => setBody(e.target.value)} placeholder={`Reply to ${t.partnerName}…`} maxLength={2000} />
+          <Textarea aria-label="Reply" rows={2} value={body} onChange={(e) => setBody(e.target.value)} placeholder={`Reply to ${t.partnerName}…`} maxLength={4000} />
           <div className="flex justify-end">
             <Button type="submit" size="sm" loading={reply.isPending} disabled={!body.trim()}>
               <MessageSquare className="size-3.5" /> Send reply

@@ -7,6 +7,7 @@ import { AppError, notFound } from '../../lib/errors';
 import { newId } from '../../lib/ids';
 import { logger } from '../../lib/logger';
 import { send } from '../../platform/channels';
+import { emitToOrgs } from '../../platform/realtime';
 
 /** Who is acting in the control room: a signed-in exporter user, or a broker holding a restricted session. */
 export type Principal =
@@ -107,6 +108,12 @@ export async function recordEvent(p: Actor | null, e: EventInput) {
   if (p && p.type !== 'exporter') await notifyExporter(e.shipmentId, e.summary, e.remarks ?? null, !!e.exporterActionRequired, p.type === 'broker' ? 'customs_broker' : p.type);
   if (p?.type === 'exporter' && e.brokerActionRequired) await notifyBroker(e.shipmentId, e.summary, e.remarks ?? null);
   return row;
+}
+
+export async function publishConversationChange(shipmentId: string) {
+  const [s] = await db().select({ orgId: exportShipments.orgId }).from(exportShipments).where(eq(exportShipments.id, shipmentId));
+  if (!s) return;
+  afterCommit(() => emitToOrgs([s.orgId], 'changed', { type: 'conversation', entity: 'message', shipmentId }));
 }
 
 async function notifyExporter(shipmentId: string, title: string, body: string | null, actionRequired: boolean, type = 'customs_broker') {

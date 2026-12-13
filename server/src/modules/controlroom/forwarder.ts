@@ -15,7 +15,7 @@ import { newId } from '../../lib/ids';
 import { channelModes, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
-import { exporterShipment, recordEvent, safeFilename, verifyFileType, type ForwarderPrincipal, type Principal } from './context';
+import { exporterShipment, publishConversationChange, recordEvent, safeFilename, verifyFileType, type ForwarderPrincipal, type Principal } from './context';
 import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
 
@@ -364,6 +364,7 @@ export async function postForwarderMessage(p: Party, assignmentId: string, input
       summary: `${p.type === 'forwarder' ? 'Forwarder / carrier' : 'Exporter'} sent a ${input.kind === 'clarification' ? 'clarification request' : 'message'}`,
       source: p.type === 'forwarder' ? 'forwarder_reported' : 'exporter_entered', remarks: input.body, exporterActionRequired: p.type === 'forwarder' && input.kind === 'clarification',
     });
+    await publishConversationChange(a.shipmentId);
     return m!;
   });
 }

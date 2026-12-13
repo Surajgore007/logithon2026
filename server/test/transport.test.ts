@@ -66,6 +66,11 @@ describe('transporter magic link', () => {
 
   it('accept → vehicle → pickup → handover → acknowledgement → complete', async () => {
     expect((await tr.post('/api/transport/respond').set(H).send({ decision: 'accept' })).status).toBe(200);
+    expect((await tr.post('/api/transport/messages').set(H).send({ body: 'Truck is assigned for pickup' })).status).toBe(201);
+    expect((await ex.post(`/cr/transport/${aid}/messages`, { body: 'Please confirm the pickup time' })).status).toBe(201);
+    const conversations = await ex.get(`/cr/shipments/${shipmentId}/conversations`);
+    const transportThread = conversations.body.threads.find((t: { key: string }) => t.key === `tr:${aid}`);
+    expect(transportThread.items.map((m: { body: string }) => m.body)).toEqual(['Truck is assigned for pickup', 'Please confirm the pickup time']);
     expect((await tr.post('/api/transport/milestones').set(H).send({ type: 'picked_up', occurredAt: new Date().toISOString() })).status).toBe(409);
     expect((await tr.post('/api/transport/vehicles').set(H).send({ regNo: 'MH 04 AB 1234', category: 'hcv', ownership: 'owned', driverName: 'Suresh', driverPhone: '+919812345678' })).status).toBe(201);
     expect((await tr.post('/api/transport/milestones').set(H).send({ type: 'picked_up', occurredAt: new Date().toISOString(), packages: 10 })).status).toBe(201);

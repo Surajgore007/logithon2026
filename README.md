@@ -125,7 +125,7 @@ Performance figures computed from recorded data only. Averages need at least 3 o
 
 ## Architecture
 
-**Stack:** Express 5, Drizzle, PGlite (development) or PostgreSQL (production); React 19, Vite, Tailwind, TanStack Query. The browser polls every 15 seconds.
+**Stack:** Express 5, Drizzle, PGlite (development) or PostgreSQL (production); React 19, Vite, Tailwind, TanStack Query. Exporters have one Messages inbox across shipments; document attachments open through short-lived, access-checked links. In development and on long-running deployments built with `VITE_REALTIME_ENABLED=true`, authenticated Socket.IO pushes conversation updates; 15-second polling remains as a fallback, including on serverless deployments.
 
 | Part | Where |
 |---|---|

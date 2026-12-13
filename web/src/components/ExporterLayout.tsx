@@ -21,6 +21,7 @@ interface Notification {
 const exporterNav = [
   { to: '/', label: 'Overview', end: true },
   { to: '/shipments', label: 'Shipments' },
+  { to: '/messages', label: 'Messages' },
   { to: '/insights', label: 'Insights' },
   { to: '/integrations', label: 'Integrations' },
   { to: '/company', label: 'Company profile' },

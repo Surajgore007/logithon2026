@@ -103,6 +103,11 @@ describe('warehouse / CFS magic link & workflow', () => {
 
   it('accepts assignment, records receiving/gate-in, discrepancy, stuffing, duplicate guard, handover & dispute resolution', async () => {
     expect((await wh.post('/api/warehouse/respond').set(H).send({ decision: 'accept' })).status).toBe(200);
+    expect((await wh.post('/api/warehouse/messages').set(H).send({ body: 'Please confirm the delivery window' })).status).toBe(201);
+    expect((await ex.post(`/cr/warehouse/${aid}/messages`, { body: 'Delivery is expected tomorrow morning' })).status).toBe(201);
+    const conversations = await ex.get(`/cr/shipments/${shipmentId}/conversations`);
+    const warehouseThread = conversations.body.threads.find((t: { key: string }) => t.key === `wh:${aid}`);
+    expect(warehouseThread.items.map((m: { body: string }) => m.body)).toEqual(['Please confirm the delivery window', 'Delivery is expected tomorrow morning']);
 
     // Upload gate-in slip privately
     const up = await wh

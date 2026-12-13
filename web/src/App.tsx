@@ -20,6 +20,7 @@ import { ForwarderWorkspacePage } from '@/pages/forwarder/ForwarderPages';
 import { TrackPage } from '@/pages/track/TrackPage';
 import { AnalyticsPage } from '@/pages/exporter/AnalyticsPage';
 import { IntegrationsPage } from '@/pages/exporter/IntegrationsPage';
+import { MessagesPage } from '@/pages/exporter/MessagesPage';
 
 function RequireExporter({ children }: { children: React.ReactNode }) {
   const { me, loading } = useAuth();
@@ -77,6 +78,7 @@ export function App() {
         <Route path="/shipments/new" element={<ShipmentForm />} />
         <Route path="/shipments/:id" element={<ControlRoom />} />
         <Route path="/shipments/:id/edit" element={<ShipmentForm />} />
+        <Route path="/messages" element={<MessagesPage />} />
         <Route path="/company" element={<CompanyProfile />} />
         <Route path="/insights" element={<AnalyticsPage />} />
         <Route path="/integrations" element={<IntegrationsPage />} />

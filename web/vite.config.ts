@@ -17,6 +17,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': api,
+      '/socket.io': { target: api, ws: true },
     },
   },
 });

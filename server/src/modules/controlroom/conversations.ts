@@ -4,6 +4,7 @@ import {
   brokerAssignments,
   customsRequestMessages,
   customsRequests,
+  crDocuments,
   exportShipments,
   forwarderAssignments,
   forwarderMessages,
@@ -27,6 +28,7 @@ export type ConversationItem = {
   title?: string | null;
   status?: string | null;
   at: Date;
+  attachment?: { id: string; title: string; filename: string };
 };
 export type ConversationThread = {
   key: string;
@@ -59,11 +61,20 @@ export async function shipmentConversations(p: Exporter, shipmentId: string) {
   const reqs = await db().select().from(customsRequests).where(eq(customsRequests.shipmentId, shipmentId)).orderBy(asc(customsRequests.createdAt));
   const brokers = await db().select().from(brokerAssignments).where(eq(brokerAssignments.shipmentId, shipmentId));
   const reqMsgs = reqs.length ? await db().select().from(customsRequestMessages).where(inArray(customsRequestMessages.requestId, reqs.map((r) => r.id))).orderBy(asc(customsRequestMessages.createdAt)) : [];
+  const documentIds = [...new Set(reqMsgs.map((m) => m.documentId).filter((id): id is string => !!id))];
+  const documents = documentIds.length
+    ? await db().select({ id: crDocuments.id, title: crDocuments.title, filename: crDocuments.filename }).from(crDocuments)
+        .where(and(eq(crDocuments.shipmentId, shipmentId), inArray(crDocuments.id, documentIds)))
+    : [];
+  const documentById = new Map(documents.map((d) => [d.id, d]));
   for (const r of reqs) {
     const b = brokers.find((x) => x.id === r.assignmentId);
     const items: ConversationItem[] = [
       { id: r.id, kind: 'request', authorType: 'broker', authorName: r.createdByName, title: r.title, body: [r.details, r.requiredAction && `Action needed: ${r.requiredAction}`, r.responseDeadline && `Respond by ${r.responseDeadline}`].filter(Boolean).join('\n'), status: r.status, at: r.createdAt },
-      ...reqMsgs.filter((m) => m.requestId === r.id).map((m) => ({ id: m.id, kind: 'reply', authorType: m.authorType, authorName: m.authorName, body: m.body, at: m.createdAt })),
+      ...reqMsgs.filter((m) => m.requestId === r.id).map((m) => ({
+        id: m.id, kind: 'reply', authorType: m.authorType, authorName: m.authorName, body: m.body, at: m.createdAt,
+        ...(m.documentId && documentById.has(m.documentId) ? { attachment: documentById.get(m.documentId)! } : {}),
+      })),
     ];
     if (r.resolvedAt) items.push({ id: `${r.id}-res`, kind: 'status', authorType: 'broker', authorName: b?.businessName ?? 'Customs Broker', body: `Marked resolved${r.resolution ? `: ${r.resolution}` : ''}`, at: r.resolvedAt });
     const last = items[items.length - 1]!;
@@ -142,6 +153,30 @@ export async function shipmentConversations(p: Exporter, shipmentId: string) {
     });
   }
 
+  threads.sort((x, y) => Number(y.awaitingExporter) - Number(x.awaitingExporter) || (y.lastAt?.getTime() ?? 0) - (x.lastAt?.getTime() ?? 0));
+  return { threads, awaitingExporter: threads.filter((t) => t.awaitingExporter).length };
+}
+
+export async function exporterConversations(p: Exporter) {
+  const shipments = await db()
+    .select({ id: exportShipments.id, ref: exportShipments.ref, title: exportShipments.goodsDescription })
+    .from(exportShipments)
+    .where(eq(exportShipments.orgId, p.orgId));
+  const threads: (ConversationThread & { shipmentId: string; shipmentRef: string; shipmentTitle: string | null })[] = [];
+  for (let i = 0; i < shipments.length; i += 10) {
+    const batch = await Promise.all(shipments.slice(i, i + 10).map(async (shipment) => ({
+      shipment,
+      conversations: await shipmentConversations(p, shipment.id),
+    })));
+    for (const { shipment, conversations } of batch) {
+      threads.push(...conversations.threads.map((thread) => ({
+        ...thread,
+        shipmentId: shipment.id,
+        shipmentRef: shipment.ref,
+        shipmentTitle: shipment.title,
+      })));
+    }
+  }
   threads.sort((x, y) => Number(y.awaitingExporter) - Number(x.awaitingExporter) || (y.lastAt?.getTime() ?? 0) - (x.lastAt?.getTime() ?? 0));
   return { threads, awaitingExporter: threads.filter((t) => t.awaitingExporter).length };
 }

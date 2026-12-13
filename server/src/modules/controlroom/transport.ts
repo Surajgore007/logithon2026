@@ -19,7 +19,7 @@ import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
 import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
-import { actorLabel, exporterShipment, maskEmail, recordEvent, safeFilename, verifyFileType, type Actor, type Principal, type TransporterPrincipal } from './context';
+import { actorLabel, exporterShipment, maskEmail, publishConversationChange, recordEvent, safeFilename, verifyFileType, type Actor, type Principal, type TransporterPrincipal } from './context';
 
 type Exporter = Extract<Principal, { type: 'exporter' }>;
 type Party = Exporter | TransporterPrincipal;
@@ -405,6 +405,7 @@ export async function createIssue(p: Party, assignmentId: string, input: z.infer
       documentId: doc?.id ?? null,
       exporterActionRequired: p.type === 'transporter' && input.severity !== 'low',
     });
+    await publishConversationChange(a.shipmentId);
     return i!;
   });
 }
@@ -418,6 +419,7 @@ export async function setIssueStatus(p: Party, issueId: string, status: string, 
     const [u] = await db().update(transportIssues).set({ status, updatedAt: new Date() }).where(eq(transportIssues.id, i.id)).returning();
     await db().insert(transportMessages).values({ id: newId('tmsg'), assignmentId: a.id, issueId: i.id, kind: 'status', authorType: p.type, authorName: label(p), body: `Status changed to ${status.replace(/_/g, ' ')}${note ? `: ${note}` : ''}` });
     await event(p, a, { eventType: 'transport.issue_status', summary: `Transport issue “${transportIssueLabel(i.category)}” marked ${status.replace(/_/g, ' ')}`, source: p.type === 'transporter' ? 'transporter_reported' : 'exporter_entered', remarks: note, prevValue: { status: i.status }, newValue: { status } });
+    await publishConversationChange(a.shipmentId);
     return u!;
   });
 }
@@ -437,6 +439,7 @@ export async function postMessage(p: Party, assignmentId: string, input: z.infer
         await event(p, a, { eventType: 'transport.clarification', summary: `Transporter asked for clarification`, source: 'transporter_reported', remarks: input.body, exporterActionRequired: true });
       else await notifyExporterQuiet(a, `Message from ${p.orgName}`, input.body);
     }
+    await publishConversationChange(a.shipmentId);
     return m!;
   });
 }

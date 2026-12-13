@@ -28,7 +28,7 @@ import { mountExporterWarehouse } from './warehouse-routes';
 import { WAREHOUSE_COOKIE } from './warehouse-access';
 import { mountExporterForwarder } from './forwarder-routes';
 import { mountExporterCustody } from './custody-routes';
-import { shipmentConversations } from './conversations';
+import { exporterConversations, shipmentConversations } from './conversations';
 import { mountExporterInsights } from './insights-routes';
 import { FORWARDER_COOKIE } from './forwarder-access';
 
@@ -132,6 +132,7 @@ mountExporterForwarder(exporterRouter);
 mountExporterInsights(exporterRouter);
 mountExporterCustody(exporterRouter);
 exporterRouter.get('/shipments/:id/conversations', async (req, res) => res.json(await shipmentConversations(req.principal as Extract<Principal, { type: 'exporter' }>, param(req, 'id'))));
+exporterRouter.get('/conversations', async (req, res) => res.json(await exporterConversations(req.principal as Extract<Principal, { type: 'exporter' }>)));
 
 exporterRouter.get('/registry/status', async (_req, res) => res.json(await registryStatus()));
 exporterRouter.get('/registry/lookup', limiter(120), async (req, res) => {

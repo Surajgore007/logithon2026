@@ -20,6 +20,7 @@ import { storage } from '../../platform/storage';
 import { lookupLicence } from './registry';
 import {
   activeAssignment, brokerShipment, exporterShipment, maskEmail, recordEvent, safeFilename, shipmentFor, verifyFileType, type Principal, type ShipmentRow,
+  publishConversationChange,
 } from './context';
 
 // ═════════════════════════════ shipments ═════════════════════════════
@@ -450,6 +451,7 @@ export async function createRequest(
       remarks: input.details,
       exporterActionRequired: true,
     });
+    await publishConversationChange(s.id);
     return r!;
   });
 }
@@ -484,6 +486,7 @@ export async function replyToRequest(p: Principal, requestId: string, body: stri
       brokerActionRequired: p.type === 'exporter',
       exporterActionRequired: false,
     });
+    await publishConversationChange(r.shipmentId);
     return { ok: true, status: nextStatus };
   });
 }
@@ -510,6 +513,7 @@ export async function setRequestStatus(p: Principal, requestId: string, status: 
       newValue: { status },
       exporterActionRequired: status === 'open',
     });
+    await publishConversationChange(r.shipmentId);
     return u!;
   });
 }

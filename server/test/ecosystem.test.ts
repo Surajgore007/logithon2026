@@ -78,6 +78,13 @@ describe('freight forwarder / carrier', () => {
   it('records booking versions, ordered milestones, documents and completion', async () => {
     expect((await fw.post('/api/forwarder/booking').set(H).send({ bookingRef: 'BKG123' })).status).toBe(409); // not accepted yet
     expect((await fw.post('/api/forwarder/respond').set(H).send({ decision: 'accept' })).status).toBe(200);
+    const workspace = await fw.get('/api/forwarder/workspace');
+    const assignmentId = workspace.body.assignment.id as string;
+    expect((await fw.post('/api/forwarder/messages').set(H).send({ body: 'Booking confirmation is underway' })).status).toBe(201);
+    expect((await ex.post(`/cr/forwarder/${assignmentId}/messages`, { body: 'Please share the booking reference' })).status).toBe(201);
+    const conversations = await ex.get(`/cr/shipments/${shipmentId}/conversations`);
+    const forwarderThread = conversations.body.threads.find((t: { key: string }) => t.key === `fw:${assignmentId}`);
+    expect(forwarderThread.items.map((m: { body: string }) => m.body)).toEqual(['Booking confirmation is underway', 'Please share the booking reference']);
     expect((await fw.post('/api/forwarder/milestones').set(H).send({ type: 'departed' })).status).toBe(409); // no booking
     expect((await fw.post('/api/forwarder/booking').set(H).send({ bookingRef: 'BKG123', carrierName: 'Example Line', vesselName: 'MV Test', voyageNo: '012W', etd: '2026-01-10', eta: '2026-01-05' })).status).toBe(400); // eta < etd
     expect((await fw.post('/api/forwarder/booking').set(H).send({ bookingRef: 'BKG123', carrierName: 'Example Line', vesselName: 'MV Test', voyageNo: '012W', etd: '2026-01-10', eta: '2026-01-18' })).status).toBe(201);

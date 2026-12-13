@@ -16,7 +16,7 @@ import { newId } from '../../lib/ids';
 import { channelModes, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
-import { exporterShipment, recordEvent, safeFilename, verifyFileType, type Principal, type WarehousePrincipal } from './context';
+import { exporterShipment, publishConversationChange, recordEvent, safeFilename, verifyFileType, type Principal, type WarehousePrincipal } from './context';
 import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
 
@@ -523,6 +523,7 @@ export async function postWarehouseMessage(p: Party, assignmentId: string, input
       remarks: input.body,
       exporterActionRequired: p.type === 'warehouse' && input.kind === 'clarification',
     });
+    await publishConversationChange(a.shipmentId);
     return m!;
   });
 }

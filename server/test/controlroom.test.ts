@@ -153,8 +153,15 @@ describe('broker invitation and workspace', () => {
     const v2 = await ex.upload(`/cr/shipments/${shipmentId}/documents`, makePdf('COMMERCIAL INVOICE', ['Invoice 1 rev']), 'invoice-v2.pdf', { docType: 'commercial_invoice', sharedWithBroker: 'true', replacesDocumentId: inv.id });
     expect(v2.status).toBe(201);
     expect(v2.body.version).toBe(2);
-    const reply = await ex.post(`/cr/requests/${req.body.id}/messages`, { body: 'Not upholstered – plain wooden chairs.' });
+    const reply = await ex.post(`/cr/requests/${req.body.id}/messages`, { body: 'Not upholstered – plain wooden chairs.', documentId: v2.body.id });
     expect(reply.body.status).toBe('responded');
+    const conversations = await ex.get(`/cr/shipments/${shipmentId}/conversations`);
+    const requestThread = conversations.body.threads.find((t: { key: string }) => t.key === `req:${req.body.id}`);
+    expect(requestThread.items.at(-1).attachment).toMatchObject({ id: v2.body.id, title: v2.body.title, filename: v2.body.filename });
+    const inbox = await ex.get('/cr/conversations');
+    expect(inbox.body.threads.some((t: { shipmentId: string; key: string }) => t.shipmentId === shipmentId && t.key === `req:${req.body.id}`)).toBe(true);
+    expect((await other.get('/cr/conversations')).body.threads.some((t: { shipmentId: string }) => t.shipmentId === shipmentId)).toBe(false);
+    expect((await ex.get(`/cr/documents/${v2.body.id}/link`)).status).toBe(200);
     const res = await broker.post(`/api/broker/requests/${req.body.id}/status`).set(H).send({ status: 'resolved', note: 'HS 9401 61 confirmed' });
     expect(res.status).toBe(200);
     const det = await ex.get(`/cr/shipments/${shipmentId}`);
