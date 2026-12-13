@@ -16,7 +16,7 @@ export async function initDb(opts: { url?: string; pgliteDir?: string } = {}): P
   if (url) {
     const { Pool } = await import('pg');
     const { drizzle } = await import('drizzle-orm/node-postgres');
-    const pool = new Pool({ connectionString: url, max: 10 });
+    const pool = new Pool({ connectionString: url, max: process.env.VERCEL ? 3 : 10 });
     instance = { db: drizzle(pool, { schema }) as unknown as DB, close: () => pool.end(), driver: 'postgres' };
   } else {
     const dir = opts.pgliteDir ?? config.pgliteDir;
