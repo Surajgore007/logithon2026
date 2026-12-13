@@ -399,7 +399,6 @@ function RequestDialog({ detail, onClose }: { detail: ShipmentDetail; onClose: (
 
 /** Transport progress the exporter chose to share. Read-only; vehicle and driver details are never included. */
 function BrokerTransportCard({ t }: { t: BrokerTransportSummary }) {
-  const ack: Record<string, string> = { awaiting: 'awaiting acknowledgement', acknowledged: 'acknowledged', disputed: 'disputed', resolved: 'dispute resolved' };
   return (
     <Card title="Road transport (shared by the exporter)">
       <p className="text-sm text-slate-700">{t.transporter} · {t.status} · to {t.deliveryLocation}</p>
@@ -408,7 +407,7 @@ function BrokerTransportCard({ t }: { t: BrokerTransportSummary }) {
           {t.milestones.map((m, i) => <li key={i}>{m.label} · {fmtDateTime(m.occurredAt)}{m.location && ` · ${m.location}`} <span className="text-xs text-slate-500 italic">(transporter reported)</span></li>)}
         </ul>
       )}
-      {t.handover && <p className="mt-2 text-sm">Handed over to {t.handover.receiverName}{t.handover.receiverOrg && ` (${t.handover.receiverOrg})`} at {t.handover.location}, {fmtDateTime(t.handover.handedAt)}{t.handover.packages != null && `, ${t.handover.packages} packages`} – {ack[t.handover.ackStatus] ?? t.handover.ackStatus}</p>}
+      {t.handover && <p className="mt-2 text-sm">Handed over to {t.handover.receiverName}{t.handover.receiverOrg && ` (${t.handover.receiverOrg})`} at {t.handover.location}, {fmtDateTime(t.handover.handedAt)}{t.handover.packages != null && `, ${t.handover.packages} packages`} – {t.handover.stateLabel}{t.handover.receivedPackages != null && t.handover.receivedPackages !== t.handover.packages ? ` (${t.handover.receivedPackages} received)` : ''}</p>}
       <p className="mt-2 text-xs text-slate-500">Reported by the transporter; not GPS-tracked or independently verified.</p>
     </Card>
   );

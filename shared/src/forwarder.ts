@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { geoSchema } from './custody';
 
 /**
  * Freight Forwarder / Carrier partner – shared vocabulary and validation.
@@ -120,6 +121,7 @@ export const forwarderMilestoneSchema = z.object({
   location: opt(160),
   remarks: opt(1000),
   documentId: opt(60),
+  geo: geoSchema,
   idempotencyKey: opt(80),
 });
 

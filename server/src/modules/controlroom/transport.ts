@@ -1,14 +1,14 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
-  crDocLabel, TRANSPORT_ASSIGNMENT_STATUSES, TRANSPORT_DOC_TYPE_IDS, TRANSPORT_MILESTONES, transportIssueLabel, transportMilestoneLabel,
+  crDocLabel, CUSTODY_STATES, TRANSPORT_ASSIGNMENT_STATUSES, TRANSPORT_DOC_TYPE_IDS, TRANSPORT_MILESTONES, transportIssueLabel, transportMilestoneLabel,
   type handoverSchema, type transportInviteSchema, type transportIssueSchema, type transportMessageSchema,
   type transportMilestoneSchema, type transportScheduleSchema, type vehicleSchema,
 } from '@softlink/shared';
 import { config } from '../../config';
 import { db, tx } from '../../db/client';
 import {
-  crDocuments, exportShipments, notifications, organizations, shipmentEvents, transportAssignments, transportHandovers,
+  crDocuments, exportShipments, notifications, organizations, shipmentEvents, transportAssignments, custodyHandovers,
   transportInvitations, transportIssues, transportMessages, transportMilestones, transportSchedules, transportVehicles, users,
 } from '../../db/schema';
 import { randomToken, sha256 } from '../../lib/crypto';
@@ -17,6 +17,7 @@ import { newId } from '../../lib/ids';
 import { channelModes, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
+import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
 import { actorLabel, exporterShipment, maskEmail, recordEvent, safeFilename, verifyFileType, type Actor, type Principal, type TransporterPrincipal } from './context';
 
@@ -164,25 +165,14 @@ export async function acknowledgePickup(p: Exporter, assignmentId: string, miles
   });
 }
 
+/** Legacy acknowledgement endpoint, now a thin wrapper over the custody engine (exporter decides only for receivers not on CargoSync). */
 export async function ackHandover(p: Exporter, assignmentId: string, handoverId: string, decision: 'acknowledge' | 'dispute' | 'resolve', note: string | null) {
-  return tx(async () => {
-    const a = await assignmentFor(p, assignmentId, { lock: true });
-    const [h] = await db().select().from(transportHandovers).where(and(eq(transportHandovers.id, handoverId), eq(transportHandovers.assignmentId, a.id))).for('update');
-    if (!h) throw notFound('Handover record');
-    const allowed: Record<string, string[]> = { acknowledge: ['awaiting'], dispute: ['awaiting', 'acknowledged'], resolve: ['disputed'] };
-    if (!allowed[decision]!.includes(h.ackStatus)) throw conflict(`This handover is ${h.ackStatus}; it cannot be ${decision}d now`);
-    const ackStatus = { acknowledge: 'acknowledged', dispute: 'disputed', resolve: 'resolved' }[decision];
-    await db().update(transportHandovers).set({ ackStatus, ackByName: label(p), ackAt: new Date(), ackNote: note }).where(eq(transportHandovers.id, h.id));
-    await event(p, a, {
-      eventType: `transport.handover_${ackStatus}`,
-      summary: { acknowledge: `Handover acknowledged by ${label(p)}`, dispute: `Handover disputed by ${label(p)}`, resolve: `Handover dispute marked resolved by ${label(p)}` }[decision],
-      source: decision === 'acknowledge' ? 'receiving_party_ack' : 'exporter_entered',
-      remarks: note,
-      prevValue: { ackStatus: h.ackStatus },
-      newValue: { handoverId: h.id, ackStatus },
-    });
-    return { ok: true };
-  });
+  const a = await assignmentFor(p, assignmentId);
+  const [h] = await db().select().from(custodyHandovers).where(and(or(eq(custodyHandovers.id, handoverId), eq(custodyHandovers.legacyId, handoverId)), eq(custodyHandovers.fromAssignmentId, a.id)));
+  if (!h) throw notFound('Handover record');
+  if (decision === 'resolve') await custody.resolveHandover(p, h.id, { outcome: 'receipt_confirmed', remarks: note && note.length >= 3 ? note : 'Resolved by the exporter', idempotencyKey: null });
+  else await custody.decideHandover(p, h.id, { decision: decision === 'acknowledge' ? 'accept' : 'dispute', remarks: note ?? (decision === 'dispute' ? 'Disputed by the exporter' : null), documentIds: [], receivedPackages: null, receivedQuantity: null, receivedCondition: null, receivedSealNo: null, geo: null, idempotencyKey: null });
+  return { ok: true };
 }
 
 export async function setDocTransporterSharing(p: Exporter, documentId: string, shared: boolean) {
@@ -304,7 +294,7 @@ export async function recordMilestone(t: TransporterPrincipal, assignmentId: str
       .values({
         id: newId('tms'), assignmentId: a.id, shipmentId: a.shipmentId, type: input.type, occurredAt, location: input.location, remarks: input.remarks, packages: input.packages ?? null,
         condition: input.condition, documentId: doc?.id ?? null, source: doc ? 'transporter_evidence' : 'transporter_reported', correctsId: corrected?.id ?? null,
-        correctionReason: corrected ? input.correctionReason : null, recordedByName: label(t),
+        correctionReason: corrected ? input.correctionReason : null, recordedByName: label(t), ...custody.geoColumns(input.geo),
       })
       .returning();
     const lbl = transportMilestoneLabel(input.type);
@@ -323,28 +313,14 @@ export async function recordMilestone(t: TransporterPrincipal, assignmentId: str
   });
 }
 
+/** Transporter reports a handover. Goes through the common custody engine; the receiver (or the exporter for a receiver not on CargoSync) must acknowledge it. */
 export async function recordHandover(t: TransporterPrincipal, assignmentId: string, input: z.infer<typeof handoverSchema>) {
-  return tx(async () => {
-    const a = await assignmentFor(t, assignmentId, { lock: true });
-    requireStatus(a, 'accepted');
-    const handedAt = new Date(input.handedAt);
-    checkOccurred(handedAt);
-    if (!(await effectiveMilestones(a.id)).some((m) => m.type === 'picked_up')) throw conflict('Record the cargo pickup before the handover');
-    const [last] = await db().select().from(transportHandovers).where(eq(transportHandovers.assignmentId, a.id)).orderBy(desc(transportHandovers.createdAt)).limit(1);
-    if (last && ['awaiting', 'acknowledged'].includes(last.ackStatus)) throw conflict('A handover is already recorded. If it was wrong, ask the exporter to dispute it and then record it again.');
-    const doc = await transporterDocOnAssignment(a, input.documentId);
-    const [h] = await db().insert(transportHandovers).values({ id: newId('thnd'), assignmentId: a.id, ...input, handedAt, packages: input.packages ?? null, documentId: doc?.id ?? null, recordedByName: label(t) }).returning();
-    await event(t, a, {
-      eventType: 'transport.handover_recorded',
-      summary: `Transporter reported: Cargo handed over to ${input.receiverName}${input.receiverOrg ? ` (${input.receiverOrg})` : ''} at ${input.location}${input.packages != null ? `, ${input.packages} packages` : ''} – acknowledgement requested`,
-      source: doc ? 'transporter_evidence' : 'transporter_reported',
-      occurredAt: handedAt,
-      documentId: doc?.id ?? null,
-      remarks: input.remarks,
-      exporterActionRequired: true,
-      newValue: { handoverId: h!.id },
-    });
-    return h!;
+  const a = await assignmentFor(t, assignmentId);
+  requireStatus(a, 'accepted');
+  return custody.initiateHandover(t, a.shipmentId, {
+    toType: input.receiverType, toName: input.receiverName, toOrg: input.receiverOrg ?? null, location: input.location, handedAt: input.handedAt, packages: input.packages ?? null,
+    packageType: null, quantity: null, quantityUnit: null, vehicleRegNo: input.vehicleRegNo ?? null, containerNo: input.containerNo ?? null, sealNo: input.sealNo ?? null,
+    condition: input.condition ?? null, remarks: input.remarks ?? null, documentIds: input.documentId ? [input.documentId] : [], geo: input.geo ?? null, idempotencyKey: null,
   });
 }
 
@@ -352,9 +328,9 @@ export async function completeAssignment(t: TransporterPrincipal, assignmentId: 
   return tx(async () => {
     const a = await assignmentFor(t, assignmentId, { lock: true });
     requireStatus(a, 'accepted');
-    const [last] = await db().select().from(transportHandovers).where(eq(transportHandovers.assignmentId, a.id)).orderBy(desc(transportHandovers.createdAt)).limit(1);
-    if (!last || !['acknowledged', 'resolved'].includes(last.ackStatus))
-      throw conflict(last?.ackStatus === 'disputed' ? 'The handover is disputed. It must be resolved before the assignment can be completed.' : 'The handover must be acknowledged before the assignment can be completed.');
+    const last = (await custody.outgoingHandovers('transporter', a.id)).find((h) => h.state !== 'cancelled');
+    if (!last || !custody.custodyPassed(last))
+      throw conflict(last?.state === 'disputed' ? 'The handover is disputed. It must be resolved before the assignment can be completed.' : 'The handover must be acknowledged by the receiver before the assignment can be completed.');
     const [u] = await db().update(transportAssignments).set({ status: 'completed', updatedAt: new Date(), version: a.version + 1 }).where(eq(transportAssignments.id, a.id)).returning();
     await event(t, a, { eventType: 'transport.completed', summary: `Transport assignment completed by ${t.orgName}`, source: 'transporter_reported' });
     return u!;
@@ -408,7 +384,7 @@ export async function uploadTransportDocument(
 export async function docForTransporter(t: TransporterPrincipal, documentId: string) {
   const [d] = await db().select().from(crDocuments).where(eq(crDocuments.id, documentId));
   if (!d || d.shipmentId !== t.shipmentId) throw notFound('Document');
-  const ok = d.transportAssignmentId === t.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithTransporter);
+  const ok = d.transportAssignmentId === t.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithTransporter) || (await custody.custodyEvidenceVisible('transporter', t.assignmentId, d.id));
   if (!ok) throw notFound('Document');
   return d;
 }
@@ -481,10 +457,10 @@ const docView = (d: typeof crDocuments.$inferSelect) => ({
 
 export async function assignmentDetail(p: Party, assignmentId: string) {
   const a = await assignmentFor(p, assignmentId);
-  return buildDetail(a, p.type);
+  return buildDetail(a, p);
 }
 
-async function buildDetail(a: Assignment, viewer: 'exporter' | 'transporter') {
+async function buildDetail(a: Assignment, viewer: Party) {
   const [inv, [s], [exp], schedules, vehicles, allMs, handovers, issues, messages, acks, events] = await Promise.all([
     latestInvitation(a.id),
     db().select().from(exportShipments).where(eq(exportShipments.id, a.shipmentId)),
@@ -492,14 +468,14 @@ async function buildDetail(a: Assignment, viewer: 'exporter' | 'transporter') {
     db().select().from(transportSchedules).where(eq(transportSchedules.assignmentId, a.id)).orderBy(desc(transportSchedules.createdAt)),
     db().select().from(transportVehicles).where(eq(transportVehicles.assignmentId, a.id)).orderBy(desc(transportVehicles.createdAt)),
     db().select().from(transportMilestones).where(eq(transportMilestones.assignmentId, a.id)).orderBy(transportMilestones.occurredAt),
-    db().select().from(transportHandovers).where(eq(transportHandovers.assignmentId, a.id)).orderBy(desc(transportHandovers.createdAt)),
+    custody.assignmentHandovers(viewer, 'transporter', a.id),
     db().select().from(transportIssues).where(eq(transportIssues.assignmentId, a.id)).orderBy(desc(transportIssues.createdAt)),
     db().select().from(transportMessages).where(eq(transportMessages.assignmentId, a.id)).orderBy(transportMessages.createdAt),
     pickupAcks(a.id),
     db().select().from(shipmentEvents).where(and(eq(shipmentEvents.shipmentId, a.shipmentId), sql`${shipmentEvents.newValue}->>'assignmentId' = ${a.id}`)).orderBy(desc(shipmentEvents.at)).limit(200),
   ]);
   const docs = await db().select().from(crDocuments).where(
-    viewer === 'transporter'
+    viewer.type === 'transporter'
       ? or(eq(crDocuments.transportAssignmentId, a.id), and(eq(crDocuments.shipmentId, a.shipmentId), eq(crDocuments.uploaderType, 'exporter'), eq(crDocuments.sharedWithTransporter, true)))!
       : eq(crDocuments.transportAssignmentId, a.id),
   ).orderBy(desc(crDocuments.createdAt));
@@ -511,12 +487,12 @@ async function buildDetail(a: Assignment, viewer: 'exporter' | 'transporter') {
     volumeCbm: s!.volumeCbm, dimensions: s!.dimensions, mode: s!.mode, loadingPort: s!.loadingPort, destCountry: s!.destCountry, cargoReadyDate: s!.cargoReadyDate,
   };
   const pickedUp = allMs.some((m) => m.type === 'picked_up' && !correctedIds.has(m.id));
-  const lastHandover = handovers[0];
+  const lastHandover = handovers.find((h) => h.fromAssignmentId === a.id && h.state !== 'cancelled');
   return {
     assignment: { ...a, status, statusLabel: TRANSPORT_ASSIGNMENT_STATUSES[status as keyof typeof TRANSPORT_ASSIGNMENT_STATUSES] ?? status },
     shipment,
     exporterName: exp?.name ?? '',
-    invitation: inv && viewer === 'exporter' ? { sentAt: inv.createdAt, expiresAt: inv.expiresAt, delivery: inv.delivery, firstOpenedAt: inv.firstOpenedAt, redeemedAt: inv.redeemedAt, revokedAt: inv.revokedAt } : null,
+    invitation: inv && viewer.type === 'exporter' ? { sentAt: inv.createdAt, expiresAt: inv.expiresAt, delivery: inv.delivery, firstOpenedAt: inv.firstOpenedAt, redeemedAt: inv.redeemedAt, revokedAt: inv.revokedAt } : null,
     schedules,
     vehicles: vehicles.map((v) => ({ ...v, current: !v.replacedAt })),
     milestones: allMs.map((m) => ({ ...m, label: transportMilestoneLabel(m.type), corrected: correctedIds.has(m.id), acknowledged: acks.includes(m.id) })),
@@ -526,10 +502,10 @@ async function buildDetail(a: Assignment, viewer: 'exporter' | 'transporter') {
     documents: docs.map(docView),
     events: events.map((e) => ({ id: e.id, at: e.at, occurredAt: e.occurredAt, actorName: e.actorName, actorRole: e.actorRole, actorType: e.actorType, summary: e.summary, source: e.source, remarks: e.remarks, documentId: e.documentId })),
     can: {
-      withdraw: viewer === 'exporter' && ['invited', 'awaiting_response', 'accepted'].includes(a.status) && !pickedUp,
-      reissue: viewer === 'exporter' && ['invited', 'awaiting_response', 'accepted'].includes(a.status),
-      complete: viewer === 'transporter' && a.status === 'accepted' && !!lastHandover && ['acknowledged', 'resolved'].includes(lastHandover.ackStatus),
-      recordHandover: viewer === 'transporter' && a.status === 'accepted' && pickedUp && (!lastHandover || ['disputed', 'resolved'].includes(lastHandover.ackStatus)),
+      withdraw: viewer.type === 'exporter' && ['invited', 'awaiting_response', 'accepted'].includes(a.status) && !pickedUp,
+      reissue: viewer.type === 'exporter' && ['invited', 'awaiting_response', 'accepted'].includes(a.status),
+      complete: viewer.type === 'transporter' && a.status === 'accepted' && !!lastHandover && custody.custodyPassed(lastHandover),
+      recordHandover: viewer.type === 'transporter' && a.status === 'accepted' && (pickedUp || handovers.some((h) => h.toAssignmentId === a.id && custody.custodyPassed(h))) && (!lastHandover || lastHandover.state !== 'pending'),
     },
   };
 }
@@ -540,7 +516,7 @@ export async function shipmentTransport(p: Exporter, shipmentId: string) {
   const all = await db().select().from(transportAssignments).where(eq(transportAssignments.shipmentId, shipmentId)).orderBy(desc(transportAssignments.createdAt));
   const current = all.find((a) => ['invited', 'awaiting_response', 'accepted', 'completed'].includes(a.status)) ?? null;
   return {
-    current: current ? await buildDetail(current, 'exporter') : null,
+    current: current ? await buildDetail(current, p) : null,
     history: all.filter((a) => a.id !== current?.id).map((a) => ({ id: a.id, businessName: a.businessName, contactName: a.contactName, status: a.status, statusLabel: TRANSPORT_ASSIGNMENT_STATUSES[a.status as keyof typeof TRANSPORT_ASSIGNMENT_STATUSES] ?? a.status, reason: a.closedReason ?? a.responseNote, createdAt: a.createdAt, updatedAt: a.updatedAt })),
   };
 }
@@ -550,13 +526,13 @@ export async function transportForBroker(shipmentId: string) {
   const [a] = await db().select().from(transportAssignments).where(and(eq(transportAssignments.shipmentId, shipmentId), eq(transportAssignments.shareWithBroker, true), inArray(transportAssignments.status, ['accepted', 'completed']))).orderBy(desc(transportAssignments.createdAt)).limit(1);
   if (!a) return null;
   const ms = await effectiveMilestones(a.id);
-  const [h] = await db().select().from(transportHandovers).where(eq(transportHandovers.assignmentId, a.id)).orderBy(desc(transportHandovers.createdAt)).limit(1);
+  const h = (await custody.outgoingHandovers('transporter', a.id)).find((x) => x.state !== 'cancelled');
   return {
     transporter: a.businessName,
     status: TRANSPORT_ASSIGNMENT_STATUSES[a.status as keyof typeof TRANSPORT_ASSIGNMENT_STATUSES],
     deliveryLocation: a.deliveryLocation,
     milestones: ms.sort((x, y) => +x.occurredAt - +y.occurredAt).map((m) => ({ label: transportMilestoneLabel(m.type), occurredAt: m.occurredAt, location: m.location, source: m.source })),
-    handover: h ? { receiverName: h.receiverName, receiverOrg: h.receiverOrg, location: h.location, handedAt: h.handedAt, packages: h.packages, ackStatus: h.ackStatus } : null,
+    handover: h ? { receiverName: h.toName, receiverOrg: h.toOrg, location: h.location, handedAt: h.handedAt, packages: h.packages, state: h.state, stateLabel: CUSTODY_STATES[h.state as keyof typeof CUSTODY_STATES] ?? h.state, receivedPackages: h.receivedPackages, discrepancyStatus: h.discrepancyStatus } : null,
   };
 }
 export async function brokerCanSeeTransportEvents(shipmentId: string) {

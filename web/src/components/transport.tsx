@@ -7,6 +7,7 @@ import {
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDate, fmtDateTime, fmtNum } from '@/lib/format';
 import { Badge, Button, Card, cx, DL, Empty, Field, Input, Modal, Notice, Select, Textarea, useToast, type Tone } from './ui';
+import { HandoverPanel, type HandoverView } from './custody';
 import { sourceLabel } from './shipment';
 
 export type TViewer = 'exporter' | 'transporter';
@@ -31,8 +32,6 @@ export interface TransportDetail {
 
 const ASSIGN_TONES: Record<string, Tone> = { invited: 'info', awaiting_response: 'warning', accepted: 'success', completed: 'success', rejected: 'danger', withdrawn: 'neutral', cancelled: 'neutral', expired: 'neutral' };
 export const assignmentTone = (s: string): Tone => ASSIGN_TONES[s] ?? 'neutral';
-const ACK_TONES: Record<string, Tone> = { awaiting: 'warning', acknowledged: 'success', disputed: 'danger', resolved: 'success' };
-const ACK_LABEL: Record<string, string> = { awaiting: 'Awaiting acknowledgement', acknowledged: 'Acknowledged', disputed: 'Disputed', resolved: 'Resolved' };
 const ISSUE_TONES: Record<string, Tone> = { open: 'warning', under_discussion: 'info', action_required: 'danger', resolved: 'success', closed: 'neutral' };
 const SCH_LABEL: Record<string, [Tone, string]> = { proposed: ['warning', 'Proposed – awaiting exporter'], confirmed: ['success', 'Confirmed by exporter'], change_requested: ['danger', 'Change requested'], superseded: ['neutral', 'Superseded'] };
 const fd = (e: FormEvent<HTMLFormElement>) => Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -94,7 +93,6 @@ export function TransportWorkspace({ viewer, d, queryKey }: { viewer: TViewer; d
   const active = a.status === 'accepted';
   const tr = viewer === 'transporter';
   const currentVehicle = d.vehicles.find((v) => v.current);
-  const liveMs = d.milestones.filter((m) => !m.corrected);
   const transportDocs = d.documents.filter((x) => x.uploaderType === 'transporter' && x.status !== 'superseded');
   const openDoc = async (doc: Row, mode: 'inline' | 'attachment') => {
     const win = mode === 'inline' ? window.open('', '_blank') : null;
@@ -153,7 +151,7 @@ export function TransportWorkspace({ viewer, d, queryKey }: { viewer: TViewer; d
         )}
         {tr && active && d.can.complete && (
           <div className="mt-4">
-            <Notice tone="success" title="Handover acknowledged">You can now mark this transport assignment complete.</Notice>
+            <Notice tone="success" title="Handover confirmed by the receiver">You can now mark this transport assignment complete.</Notice>
             <Button className="mt-2" loading={act.isPending} onClick={() => act.mutate({ path: `${p.base}/complete`, method: 'POST', ok: 'Assignment completed' })}>Mark assignment completed</Button>
           </div>
         )}
@@ -270,37 +268,17 @@ export function TransportWorkspace({ viewer, d, queryKey }: { viewer: TViewer; d
       )}
 
       {['accepted', 'completed'].includes(a.status) && (
-        <Section title="Delivery & handover" actions={tr && d.can.recordHandover && <Button size="sm" onClick={() => setModal({ kind: 'handover' })}>Record handover</Button>}>
-          {d.handovers.length === 0 ? (
-            <Empty title="No handover recorded yet">{tr ? (liveMs.some((m) => m.type === 'picked_up') ? 'When the cargo is handed over, record who received it.' : 'Record the pickup first.') : 'The transporter records the handover at the destination; you then acknowledge or dispute it.'}</Empty>
-          ) : (
-            <ul className="space-y-2">
-              {d.handovers.map((h) => (
-                <li key={h.id} className="rounded border border-slate-200 p-2 text-sm">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <b>Handed to {h.receiverName}{h.receiverOrg && ` (${h.receiverOrg})`}</b>
-                    <Badge tone={ACK_TONES[h.ackStatus] ?? 'neutral'}>{ACK_LABEL[h.ackStatus] ?? h.ackStatus}</Badge>
-                    <Source s={h.documentId ? 'transporter_evidence' : 'transporter_reported'} />
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    {h.location} · {fmtDateTime(h.handedAt)}{h.packages != null && ` · ${h.packages} packages`}{h.condition && ` · condition: ${h.condition}`} · recorded by {h.recordedByName}
-                  </p>
-                  {h.remarks && <p className="text-xs text-slate-600">{h.remarks}</p>}
-                  {h.documentId && <button type="button" className="text-xs underline" onClick={() => void openDoc({ id: h.documentId, filename: 'handover' }, 'inline')}>View handover document</button>}
-                  {h.ackByName && <p className="mt-1 rounded bg-slate-50 px-2 py-1 text-xs text-slate-700"><b>{h.ackByName}</b> ({fmtDateTime(h.ackAt)}){h.ackNote && `: ${h.ackNote}`}</p>}
-                  {!tr && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {h.ackStatus === 'awaiting' && <Button size="sm" loading={act.isPending} onClick={() => act.mutate({ path: `${p.base}/handovers/${h.id}/ack`, body: { decision: 'acknowledge' }, ok: 'Handover acknowledged' })}>Acknowledge handover</Button>}
-                      {['awaiting', 'acknowledged'].includes(h.ackStatus) && <Button size="sm" variant="secondary" onClick={() => setModal({ kind: 'ack', row: { ...h, decision: 'dispute' } })}>Dispute</Button>}
-                      {h.ackStatus === 'disputed' && <Button size="sm" variant="secondary" onClick={() => setModal({ kind: 'ack', row: { ...h, decision: 'resolve' } })}>Mark dispute resolved</Button>}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-2 text-[11px] text-slate-500">A Proof of Delivery upload is evidence from the transporter; acknowledgement is a separate step by the exporter or receiving party.</p>
-        </Section>
+        <HandoverPanel
+          side={viewer}
+          title="Custody handovers"
+          handovers={d.handovers as HandoverView[]}
+          ownDocs={tr ? transportDocs : []}
+          refreshKeys={[queryKey]}
+          initiatePath={tr && d.can.recordHandover ? '/transport/custody' : undefined}
+          receivers={['warehouse', 'forwarder', 'external']}
+          defaults={{ location: a.deliveryLocation, packages: d.shipment.packages, vehicleRegNo: currentVehicle?.regNo }}
+          emptyText={tr ? (d.can.recordHandover ? 'When the cargo is handed over, report it here. The receiver confirms it on their side.' : 'Record the pickup (or confirm the factory handover) first.') : 'The transporter reports the handover at the destination; the receiving party confirms it.'}
+        />
       )}
 
       {/* ── documents ── */}
@@ -558,30 +536,6 @@ function TransportModals({ modal, close, d, p, act }: { modal: null | { kind: st
           {row && <Field label="Reason for correction" required>{(id) => <Input id={id} name="correctionReason" required minLength={3} />}</Field>}
           <DocPick />
           {row && <Notice tone="info">The original record stays visible and is marked as corrected.</Notice>}
-        </form>
-      </Modal>
-
-      <Modal open={k === 'handover'} onClose={close} title="Record handover" footer={footer('f-hnd', 'Record handover')}>
-        <form id="f-hnd" className="space-y-3" onSubmit={(e) => { e.preventDefault(); const v = fd(e); submit(`${p.base}/handover`, { ...v, handedAt: iso(v.handedAt!), packages: num(v.packages) }, 'Handover recorded – acknowledgement requested'); }}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Received by" required>{(id) => <Input id={id} name="receiverName" required />}</Field>
-            <Field label="Organisation">{(id) => <Input id={id} name="receiverOrg" placeholder="e.g. CFS, terminal, exporter's agent" />}</Field>
-          </div>
-          <Field label="Handover location" required>{(id) => <Input id={id} name="location" required defaultValue={a.deliveryLocation} />}</Field>
-          <Field label="Handed over at" required>{(id) => <Input id={id} name="handedAt" type="datetime-local" required max={nowLocal()} defaultValue={nowLocal()} />}</Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Packages handed over">{(id) => <Input id={id} name="packages" type="number" min={0} defaultValue={d.shipment.packages ?? ''} />}</Field>
-            <Field label="Cargo condition">{(id) => <Input id={id} name="condition" />}</Field>
-          </div>
-          <Field label="Remarks">{(id) => <Textarea id={id} name="remarks" />}</Field>
-          <DocPick />
-        </form>
-      </Modal>
-
-      <Modal open={k === 'ack'} onClose={close} title={row?.decision === 'resolve' ? 'Resolve handover dispute' : 'Dispute handover'} footer={footer('f-ack', 'Save')}>
-        <form id="f-ack" onSubmit={(e) => { e.preventDefault(); submit(`${p.base}/handovers/${row?.id}/ack`, { decision: row?.decision, note: fd(e).note }, 'Saved'); }}>
-          <Field label={row?.decision === 'resolve' ? 'How was it resolved?' : 'What is wrong? (e.g. package count, damage)'} required>{(id) => <Textarea id={id} name="note" required minLength={3} />}</Field>
-          {row?.decision !== 'resolve' && <p className="mt-2 text-xs text-slate-500">The transporter's record stays unchanged; your dispute is shown next to it.</p>}
         </form>
       </Modal>
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { geoSchema } from './custody';
 
 /**
  * Road transport partner – shared vocabulary and validation. Everything the transporter records is
@@ -148,13 +149,20 @@ export const transportMilestoneSchema = z.object({
   packages: z.number().int().min(0).max(1_000_000).optional().nullable(),
   condition: opt(300),
   documentId: opt(40),
+  geo: geoSchema,
   correctsId: opt(40),
   correctionReason: opt(500),
 });
 
 export const handoverSchema = z.object({
+  /** Who takes custody: a partner on this shipment acknowledges in its own workspace; 'external' is acknowledged by the exporter on the receiver's behalf. */
+  receiverType: z.enum(['external', 'warehouse', 'forwarder']).default('external'),
   receiverName: z.string().trim().min(2, 'Enter who received the cargo').max(120),
   receiverOrg: opt(200),
+  vehicleRegNo: z.string().trim().toUpperCase().max(20).optional().nullable().transform((v) => (v ? v : null)),
+  containerNo: z.string().trim().toUpperCase().max(15).optional().nullable().transform((v) => (v ? v : null)),
+  sealNo: z.string().trim().toUpperCase().max(40).optional().nullable().transform((v) => (v ? v : null)),
+  geo: geoSchema,
   location: z.string().trim().min(2, 'Enter the handover location').max(300),
   handedAt: instant,
   packages: z.number().int().min(0).max(1_000_000).optional().nullable(),

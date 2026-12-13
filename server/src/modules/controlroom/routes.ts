@@ -27,6 +27,7 @@ import { TRANSPORT_COOKIE } from './transport-access';
 import { mountExporterWarehouse } from './warehouse-routes';
 import { WAREHOUSE_COOKIE } from './warehouse-access';
 import { mountExporterForwarder } from './forwarder-routes';
+import { mountExporterCustody } from './custody-routes';
 import { mountExporterInsights } from './insights-routes';
 import { FORWARDER_COOKIE } from './forwarder-access';
 
@@ -77,6 +78,10 @@ exporterRouter.get('/shipments/:id', async (req, res) => res.json(await svc.ship
 exporterRouter.patch('/shipments/:id', async (req, res) => res.json(await svc.updateShipment(P(req), param(req, 'id'), parse(crShipmentPatch, req.body))));
 exporterRouter.post('/shipments/:id/activate', async (req, res) => res.json(await svc.activateShipment(P(req), param(req, 'id'))));
 exporterRouter.post('/shipments/:id/discard', async (req, res) => res.json(await svc.discardDraft(P(req), param(req, 'id'))));
+exporterRouter.post('/shipments/:id/complete', async (req, res) => {
+  const b = parse(z.object({ note: z.string().trim().max(1000).optional().nullable() }), req.body ?? {});
+  res.json(await svc.completeShipment(P(req), param(req, 'id'), b.note || null));
+});
 exporterRouter.post('/shipments/:id/ai-readiness', async (req, res) => {
   const detail = await svc.shipmentDetail(P(req), param(req, 'id'));
   const s = detail.shipment;
@@ -124,6 +129,7 @@ mountExporterTransport(exporterRouter);
 mountExporterWarehouse(exporterRouter);
 mountExporterForwarder(exporterRouter);
 mountExporterInsights(exporterRouter);
+mountExporterCustody(exporterRouter);
 
 exporterRouter.get('/registry/status', async (_req, res) => res.json(await registryStatus()));
 exporterRouter.get('/registry/lookup', limiter(120), async (req, res) => {

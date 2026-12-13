@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { geoSchema } from './custody';
 
 /**
  * Warehouse / Container Freight Station (CFS) partner – shared vocabulary and validation.
@@ -108,10 +109,15 @@ export const warehouseMilestoneSchema = z.object({
   sealNo: opt(40),
   remarks: opt(1000),
   documentId: opt(60),
+  geo: geoSchema,
   idempotencyKey: opt(80),
 });
 
 export const warehouseHandoverSchema = z.object({
+  /** Next party taking custody. A partner on the shipment acknowledges in its workspace; 'external' is acknowledged by the exporter. */
+  receiverType: z.enum(['external', 'transporter', 'forwarder']).default('external'),
+  location: opt(300),
+  geo: geoSchema,
   receiverName: z.string().trim().min(2, 'Enter the receiving party name').max(120),
   receiverOrg: opt(160),
   handedAt: isoTs.optional(),

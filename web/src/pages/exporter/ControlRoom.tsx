@@ -10,6 +10,7 @@ import type { ShipmentDetail } from '@/lib/types';
 import { Badge, Button, Card, ErrorState, Modal, Notice, Spinner, StatusDot, useToast } from '@/components/ui';
 import { CustomsProgress, DocumentsPanel, milestoneTone, modeLabel, RequestsPanel, ShipmentFacts, Timeline } from '@/components/shipment';
 import { BrokerSection } from './BrokerSection';
+import { TrustPanel } from '@/components/custody';
 import { TransportSection } from './TransportSection';
 import { WarehouseSection } from './WarehouseSection';
 import { ForwarderSection } from './ForwarderSection';
@@ -21,6 +22,9 @@ const STATUS: Record<string, ['neutral' | 'info' | 'success', string]> = { draft
 export function ControlRoom() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ['shipment', id], queryFn: () => api<ShipmentDetail>(`/cr/shipments/${id}`), refetchInterval: LIVE_MS });
+  // Every hook runs before the early returns below, in the same order on every render.
+  const trQ = useQuery({ queryKey: ['transport-cr', id], queryFn: () => api<{ active: { assignment: { status: string; businessName: string } } | null }>(`/cr/shipments/${id}/transport`), refetchInterval: LIVE_MS });
+  const whQ = useQuery({ queryKey: ['warehouse-cr', id], queryFn: () => api<{ active: { assignment: { status: string; facilityName: string } } | null }>(`/cr/shipments/${id}/warehouse`), refetchInterval: LIVE_MS });
   if (q.isLoading) return <Spinner />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const d = q.data!;
@@ -28,8 +32,6 @@ export function ControlRoom() {
   const st = STATUS[s.status] ?? ['neutral', s.status];
   const leo = d.milestones.find((m) => m.type === 'leo');
   const sb = d.milestones.find((m) => m.type === 'sb_filing');
-  const trQ = useQuery({ queryKey: ['transport-cr', id], queryFn: () => api<{ active: { assignment: { status: string; businessName: string } } | null }>(`/cr/shipments/${id}/transport`), refetchInterval: LIVE_MS });
-  const whQ = useQuery({ queryKey: ['warehouse-cr', id], queryFn: () => api<{ active: { assignment: { status: string; facilityName: string } } | null }>(`/cr/shipments/${id}/warehouse`), refetchInterval: LIVE_MS });
   const trStatus = trQ.data?.active?.assignment.status;
   const whStatus = whQ.data?.active?.assignment.status;
   const brState = d.broker?.invitation?.state;
@@ -66,6 +68,7 @@ export function ControlRoom() {
               </Button>
             </Link>
             {s.status === 'draft' && <DraftActions detail={d} />}
+            {s.status === 'active' && <CompleteAction detail={d} />}
           </div>
         </div>
 
@@ -173,6 +176,7 @@ export function ControlRoom() {
           <ShipmentIntegrations shipmentId={s.id} active={s.status === 'active'} />
         </div>
       )}
+      {s.status !== 'draft' && <TrustPanel shipmentId={s.id} ownDocs={d.documents.filter((x) => x.uploaderType === 'exporter' && x.status !== 'superseded')} />}
       {s.status !== 'draft' && <Timeline viewer="exporter" detail={d} />}
     </div>
   );
@@ -241,6 +245,53 @@ function ReadinessCard({ detail }: { detail: ShipmentDetail }) {
       {ai.isError && <p className="mt-2 text-xs text-red-700">{errorMessage(ai.error)}</p>}
       <p className="mt-3 text-[11px] text-slate-500">Reflects actual shipment fields and uploaded documents. Does not claim customs compliance.</p>
     </Card>
+  );
+}
+
+function CompleteAction({ detail }: { detail: ShipmentDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const sid = detail.shipment.id;
+  const complete = useMutation({
+    mutationFn: () => api(`/cr/shipments/${sid}/complete`, { method: 'POST', body: { note: note || null } }),
+    onSuccess: () => {
+      toast.success('Shipment marked completed');
+      setOpen(false);
+      for (const k of [['shipment', sid], ['shipments'], ['overview'], ['insights']]) void qc.invalidateQueries({ queryKey: k });
+    },
+  });
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>
+        Mark completed
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Mark this shipment completed?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Not yet
+            </Button>
+            <Button onClick={() => complete.mutate()} loading={complete.isPending}>
+              Mark completed
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700">
+          This records that your part of the shipment is finished. It is refused while a broker request, transport issue or handover is still open, or a partner is still working on it. The history stays available.
+        </p>
+        <label className="mt-3 block text-xs font-medium text-slate-700" htmlFor="complete-note">
+          Note (optional)
+        </label>
+        <textarea id="complete-note" className="mt-1 w-full rounded-md border border-slate-300 p-2 text-sm" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
+        {complete.isError && <div className="mt-2"><Notice tone="danger">{errorMessage(complete.error)}</Notice></div>}
+      </Modal>
+    </>
   );
 }
 

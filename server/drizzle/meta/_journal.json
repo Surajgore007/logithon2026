@@ -43,6 +43,13 @@
       "when": 1797120797033,
       "tag": "0005_forwarder_tracking_integrations",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797124614435,
+      "tag": "0006_trust_custody",
+      "breakpoints": true
     }
   ]
 }

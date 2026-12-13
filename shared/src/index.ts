@@ -11,3 +11,4 @@ export * from './controlroom';
 export * from './transport';
 export * from './warehouse';
 export * from './forwarder';
+export * from './custody';

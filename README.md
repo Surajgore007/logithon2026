@@ -146,3 +146,45 @@ Migration `0005_forwarder_tracking_integrations.sql` is additive only.
 - The earlier marketplace modules (directory, quotes, Team Builder, partner API) are still in `server/src/modules`. They are **not mounted** in the pilot (see `server/src/app.ts`). `AUDIT.md` and `PLAN.md` describe that earlier phase.
 - `npm run seed -w server` loads clearly marked demo marketplace data into a database. It never runs automatically (`AUTO_SEED` is off by default and ignored in production), and demo logins are blocked in production. Do not run it against a database holding real users.
 - `server/data/` may contain databases from earlier development runs (the old LogiConnect SQLite file and a PGlite folder possibly holding demo marketplace records). They were not deleted. Inspect them and remove them yourself if they hold nothing you need; they are git-ignored.
+
+## Demo environment (one fictional exporter, ~1 year of use)
+
+A separate demo tenant – *Ramganga Metal Crafts*, a fictional brassware MSME in Moradabad – with 14 shipments spread
+irregularly over the last 12 months (9 completed, 1 in transit, 1 arrived by air, 1 in processing with a rolled-over booking,
+1 newly created, 1 draft). Everything is created through the normal services, so the dashboard, shipment list, control rooms,
+partner records, Insights and importer tracking all read the same rows.
+
+```
+cd server
+npm run demo:seed            # once; running it again does nothing
+npm run demo:links           # fresh partner / importer links for open assignments (normal one-time-code flow)
+npm run demo:reset -- --yes  # delete the demo tenant only (refused in production)
+```
+
+- Requires `DEMO_ENABLED=true`. Demo logins are refused whenever it is false (the default in production).
+- Sign in: `imran.siddiqui@ramganga-demo.invalid` / `Ramganga@Demo2026` (override with `DEMO_PASSWORD`).
+- Stop the API before running these commands when using embedded PGlite.
+- Seeding sends nothing: no email, OTP or outbox row. Seeded partner links create no sessions and are recorded as "shared manually".
+- All names, `.invalid` emails, `+91 00000…` phone numbers and DEMO-prefixed references (SB, LEO, LR, B/L) are fictional.
+  No GSTIN or IEC is stored. Customs updates are labelled broker-reported; nothing claims ICEGATE verification.
+- Dates are relative to the day of seeding, so the "in transit" shipment stays current.
+- `AUTO_SEED=true` (never in production) runs the same idempotent seed at server start.
+
+## Deploying on Vercel
+
+`vercel.json` deploys the web app as static files and the whole API as one serverless function (`api/index.mjs`, built from `server/src/vercel.ts` by `npm run build:vercel`). Database migrations run automatically on the first request after a deploy.
+
+Set these in Vercel → Project → Settings → Environment Variables (Production):
+
+| Variable | Notes |
+|---|---|
+| `DATABASE_URL` | Required. Supabase Postgres – use the **pooled** connection string (port 6543) for serverless. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | Required. Vercel has no persistent disk, so documents must go to S3-compatible storage (e.g. Supabase Storage). |
+| `JWT_SECRET` | Required, long random value. The server refuses to start in production without it. |
+| `PUBLIC_URL` | Your Vercel URL, e.g. `https://cargosync.vercel.app` (used in invitation links and emails). |
+| `CORS_ORIGINS` | Same as `PUBLIC_URL`. |
+| `SMTP_URL`, `MAIL_FROM`, `MAIL_OVERRIDE_TO` | Existing Resend settings, unchanged. Partner OTP codes need working email in production. |
+| `GROQ_API_KEY` | Optional (AI readiness assistant; rule-based fallback without it). |
+| `CRON_SECRET` | Random value. Vercel Cron sends it to `/api/cron/tick`, which runs queued jobs and the scheduler. |
+
+Limits on Vercel: there is no always-on worker, so queued jobs run when the cron fires (Hobby plan: once a day; Pro: set a shorter schedule in `vercel.json`). WebSocket realtime is not available; the web app refreshes by polling. Rate limits are per function instance. Demo mode is off in production by default. To show the one-year demo tenant on the deployed site: (1) set `DEMO_ENABLED=true` in Vercel (otherwise demo logins are refused), and (2) seed it once from your machine with the **same** `DATABASE_URL` and `S3_*` values as Vercel, so the demo documents land in the shared bucket: `DEMO_ENABLED=true npm run demo:seed -w server`. Seeding is idempotent; `npm run demo:reset -w server -- --yes` removes only the demo tenant.

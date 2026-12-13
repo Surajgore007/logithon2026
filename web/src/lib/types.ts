@@ -202,7 +202,7 @@ export interface BrokerTransportSummary {
   status: string;
   deliveryLocation: string;
   milestones: { label: string; occurredAt: string; location: string | null; source: string }[];
-  handover: { receiverName: string; receiverOrg: string | null; location: string; handedAt: string; packages: number | null; ackStatus: string } | null;
+  handover: { receiverName: string; receiverOrg: string | null; location: string; handedAt: string; packages: number | null; state: string; stateLabel: string; receivedPackages: number | null; discrepancyStatus: string } | null;
 }
 
 export interface ShipmentDetail {

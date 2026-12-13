@@ -64,7 +64,23 @@ async function deliver(channel: Channel, m: OutMessage): Promise<{ status: strin
   }
 }
 
+/**
+ * While suppressed (only the demo seed does this) nothing is delivered and no outbox row is written:
+ * seeding must never send an email, OTP or notification. Real requests never set this.
+ */
+let suppressed = 0;
+export const outboundSuppressed = () => suppressed > 0;
+export async function withOutboundSuppressed<T>(fn: () => Promise<T>): Promise<T> {
+  suppressed++;
+  try {
+    return await fn();
+  } finally {
+    suppressed--;
+  }
+}
+
 export async function send(channel: Channel, m: OutMessage) {
+  if (suppressed > 0) return;
   const result = await deliver(channel, m);
   await db().insert(outbox).values({
     id: newId('out'),

@@ -14,7 +14,7 @@ import {
 import { randomToken, sha256 } from '../../lib/crypto';
 import { AppError, badRequest, conflict, forbidden, notFound, staleVersion } from '../../lib/errors';
 import { newId, nextCounter } from '../../lib/ids';
-import { channelModes, send } from '../../platform/channels';
+import { channelModes, outboundSuppressed, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
 import { lookupLicence } from './registry';
@@ -106,6 +106,39 @@ export async function discardDraft(p: Principal, shipmentId: string) {
     if (s.status !== 'draft') throw conflict('Only drafts can be discarded');
     await db().update(exportShipments).set({ status: 'cancelled', updatedAt: new Date() }).where(eq(exportShipments.id, s.id));
     return { ok: true };
+  });
+}
+
+/**
+ * The exporter closes a shipment once their part is done. Completion is the exporter's own statement;
+ * it is refused while anything still needs a decision (open broker requests, disputed handovers, open
+ * transport issues, partners still working) so a closed shipment never hides unfinished work.
+ */
+export async function completeShipment(p: Principal, shipmentId: string, note: string | null) {
+  return tx(async () => {
+    const s = await exporterShipment(p, shipmentId, { lock: true });
+    if (s.status === 'completed') return s;
+    if (s.status !== 'active') throw conflict('Only an active shipment can be marked completed');
+    const blockers: string[] = [];
+    const [r] = await db().execute(sql`
+      select
+        (select count(*) from customs_requests where shipment_id = ${s.id} and status <> 'resolved')::int as requests,
+        (select count(*) from custody_handovers where shipment_id = ${s.id} and state = 'pending')::int as t_handovers,
+        (select count(*) from custody_handovers where shipment_id = ${s.id} and discrepancy_status = 'open')::int as w_handovers,
+        (select count(*) from transport_issues where shipment_id = ${s.id} and status not in ('resolved','closed'))::int as issues,
+        (select count(*) from transport_assignments where shipment_id = ${s.id} and status in ('invited','awaiting_response','accepted'))::int as t_active,
+        (select count(*) from warehouse_assignments where shipment_id = ${s.id} and status in ('invited','awaiting_response','accepted'))::int as w_active,
+        (select count(*) from forwarder_assignments where shipment_id = ${s.id} and status in ('invited','awaiting_response','accepted'))::int as f_active
+    `).then((x) => ((x as unknown as { rows: Record<string, number>[] }).rows ?? (x as unknown as Record<string, number>[])));
+    if (r!.requests) blockers.push(`${r!.requests} broker request(s) not resolved`);
+    if (r!.t_handovers) blockers.push(`${r!.t_handovers} handover(s) awaiting the receiver's acknowledgement`);
+    if (r!.w_handovers) blockers.push(`${r!.w_handovers} handover discrepancy(ies) not resolved`);
+    if (r!.issues) blockers.push(`${r!.issues} transport issue(s) still open`);
+    if (r!.t_active + r!.w_active + r!.f_active) blockers.push('a logistics partner assignment is still in progress');
+    if (blockers.length) throw conflict(`This shipment cannot be marked completed yet: ${blockers.join('; ')}.`);
+    const [u] = await db().update(exportShipments).set({ status: 'completed', version: s.version + 1, updatedAt: new Date() }).where(eq(exportShipments.id, s.id)).returning();
+    await recordEvent(p, { shipmentId: s.id, eventType: 'shipment.completed', summary: `Exporter marked shipment ${s.ref} completed`, source: 'exporter_entered', remarks: note });
+    return u!;
   });
 }
 
@@ -254,6 +287,7 @@ export async function assignBroker(p: Principal, shipmentId: string, input: { bu
 
 export function inviteDeliveryAvailable() {
   const mode = channelModes().email;
+  if (outboundSuppressed()) return true; // demo seed: links are recorded as shared manually, nothing is sent
   return mode === 'smtp' || (mode === 'dev_outbox' && config.allowDevOutboxInvites);
 }
 

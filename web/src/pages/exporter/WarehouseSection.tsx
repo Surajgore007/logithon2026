@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { HandoverCard, type HandoverView } from '@/components/custody';
 import {
   WAREHOUSE_ASSIGNMENT_STATUSES, WAREHOUSE_RESPONSIBILITIES, warehouseMilestoneLabel, warehouseResponsibilityLabel,
 } from '@softlink/shared';
@@ -29,7 +30,7 @@ interface WarehouseData {
     };
     invitation: { id: string; email: string; expiresAt: string; delivery: string; state: string | null; firstOpenedAt: string | null; firstAcceptedAt: string | null } | null;
     milestones: { id: string; type: string; occurredAt: string; recordedAt: string; packagesConfirmed: number | null; discrepancyCount: number | null; condition: string | null; containerNo: string | null; sealNo: string | null; remarks: string | null; documentId: string | null; source: string; recordedByName: string }[];
-    handovers: { id: string; receiverName: string; receiverOrg: string | null; handedAt: string; packages: number | null; condition: string | null; containerNo: string | null; sealNo: string | null; remarks: string | null; documentId: string | null; ackStatus: string; ackByName: string | null; ackAt: string | null; ackNote: string | null }[];
+    handovers: HandoverView[];
     messages: { id: string; kind: string; authorType: string; authorName: string; body: string; createdAt: string }[];
     documents: { id: string; docType: string; title: string; filename: string; sizeBytes: number; version: number; uploaderType: string; uploaderName: string; createdAt: string }[];
   } | null;
@@ -72,8 +73,6 @@ export function WarehouseSection({ shipmentId, active, dispatchPlace }: { shipme
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
   const [withdrawReason, setWithdrawReason] = useState('');
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [ackTarget, setAckTarget] = useState<{ id: string; decision: 'acknowledge' | 'dispute' | 'resolve' } | null>(null);
-  const [ackNote, setAckNote] = useState('');
   const [msg, setMsg] = useState('');
 
   const refresh = () => {
@@ -103,18 +102,6 @@ export function WarehouseSection({ shipmentId, active, dispatchPlace }: { shipme
       setWithdrawReason('');
       setGeneratedLink(null);
       toast.success('Warehouse / CFS access withdrawn');
-      refresh();
-    },
-    onError: (e) => toast.error(e),
-  });
-
-  const ack = useMutation({
-    mutationFn: ({ aid, hid, decision, note }: { aid: string; hid: string; decision: 'acknowledge' | 'dispute' | 'resolve'; note?: string }) =>
-      api(`/cr/warehouse/${aid}/handovers/${hid}/ack`, { method: 'POST', body: { decision, note: note || null } }),
-    onSuccess: () => {
-      setAckTarget(null);
-      setAckNote('');
-      toast.success('Handover response recorded');
       refresh();
     },
     onError: (e) => toast.error(e),
@@ -245,47 +232,9 @@ export function WarehouseSection({ shipmentId, active, dispatchPlace }: { shipme
           )}
 
           {cur.handovers.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-semibold text-slate-500 uppercase">Digital handovers</p>
-              <ul className="space-y-2">
-                {cur.handovers.map((h) => (
-                  <li key={h.id} className="rounded-md border border-slate-200 p-3 text-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-slate-900">
-                        Handover to {h.receiverName}{h.receiverOrg ? ` (${h.receiverOrg})` : ''}
-                      </span>
-                      <Badge tone={TONE[h.ackStatus] ?? 'neutral'}>{h.ackStatus}</Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-600">
-                      {fmtDateTime(h.handedAt)}
-                      {h.packages != null ? ` · ${h.packages} packages` : ''}
-                      {h.condition ? ` · ${h.condition}` : ''}
-                      {h.containerNo ? ` · Container ${h.containerNo}` : ''}
-                      {h.sealNo ? ` · Seal ${h.sealNo}` : ''}
-                    </p>
-                    {h.remarks && <p className="mt-1 text-xs text-slate-700">{h.remarks}</p>}
-                    {h.ackNote && <p className="mt-1 text-xs text-slate-600">Response note ({h.ackByName}): {h.ackNote}</p>}
-                    {h.ackStatus === 'awaiting' && (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <Button size="sm" onClick={() => ack.mutate({ aid: a.id, hid: h.id, decision: 'acknowledge' })} loading={ack.isPending}>
-                          Acknowledge handover
-                        </Button>
-                        <Button size="sm" variant="secondary" onClick={() => setAckTarget({ id: h.id, decision: 'dispute' })}>
-                          Dispute
-                        </Button>
-                      </div>
-                    )}
-                    {h.ackStatus === 'disputed' && (
-                      <div className="mt-2">
-                        <Button size="sm" variant="secondary" onClick={() => setAckTarget({ id: h.id, decision: 'resolve' })}>
-                          Mark dispute resolved
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-3">
+              {cur.handovers.map((h) => <HandoverCard key={h.id} h={h} side="exporter" ownDocs={[]} refreshKeys={[['warehouse-cr', shipmentId], ['shipment', shipmentId]]} />)}
+            </ul>
           )}
 
           {cur.documents.length > 0 && (
@@ -353,25 +302,6 @@ export function WarehouseSection({ shipmentId, active, dispatchPlace }: { shipme
         </Modal>
       )}
 
-      {ackTarget && a && (
-        <Modal open={!!ackTarget} title={ackTarget.decision === 'dispute' ? 'Dispute handover' : 'Resolve handover dispute'} onClose={() => setAckTarget(null)}>
-          <div className="space-y-3">
-            <Field label="Note" required>
-              {(id) => <Textarea id={id} value={ackNote} onChange={(e) => setAckNote(e.target.value)} placeholder="Describe package discrepancy, damage, or how it was resolved" />}
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setAckTarget(null)}>Cancel</Button>
-              <Button
-                loading={ack.isPending}
-                disabled={ackNote.trim().length < 3}
-                onClick={() => ack.mutate({ aid: a.id, hid: ackTarget.id, decision: ackTarget.decision, note: ackNote })}
-              >
-                Confirm
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </Card>
   );
 }

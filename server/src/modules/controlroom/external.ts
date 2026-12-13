@@ -1,3 +1,4 @@
+import { matchCorroborations } from './trust';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { integrationSubscriptionSchema } from '@softlink/shared';
@@ -152,6 +153,7 @@ export async function ingestEvents(sub: typeof integrationSubscriptions.$inferSe
     if (inserted) created++;
   }
   await db().update(integrationSubscriptions).set({ lastSyncAt: new Date(), lastError: null, status: 'active' }).where(eq(integrationSubscriptions.id, sub.id));
+  if (created) await matchCorroborations(sub.shipmentId);
   return { received: items.length, created, duplicates: items.length - created };
 }
 

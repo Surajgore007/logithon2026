@@ -4,6 +4,7 @@ import {
   CARGO_CONDITIONS, WAREHOUSE_ASSIGNMENT_STATUSES, WAREHOUSE_DOC_TYPES, WAREHOUSE_MILESTONES,
   warehouseMilestoneLabel, warehouseResponsibilityLabel,
 } from '@softlink/shared';
+import { HandoverPanel, type HandoverView } from '@/components/custody';
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDateTime } from '@/lib/format';
 import { LIVE_MS } from '@/lib/hooks';
@@ -39,7 +40,7 @@ interface Workspace {
     dimensions: string | null;
   };
   milestones: { id: string; type: string; occurredAt: string; packagesConfirmed: number | null; discrepancyCount: number | null; condition: string | null; containerNo: string | null; sealNo: string | null; remarks: string | null; source: string; recordedByName: string }[];
-  handovers: { id: string; receiverName: string; receiverOrg: string | null; handedAt: string; packages: number | null; condition: string | null; containerNo: string | null; sealNo: string | null; ackStatus: string; ackNote: string | null }[];
+  handovers: HandoverView[];
   messages: { id: string; authorType: string; authorName: string; body: string; createdAt: string }[];
   documents: { id: string; docType: string; title: string; filename: string; sizeBytes: number; version: number; uploaderType: string; uploaderName: string; createdAt: string; status: string }[];
 }
@@ -64,13 +65,6 @@ export function WarehouseWorkspacePage() {
   const [docTitle, setDocTitle] = useState('');
   const [docFile, setDocFile] = useState<File | null>(null);
 
-  const [hReceiver, setHReceiver] = useState('');
-  const [hOrg, setHOg] = useState('');
-  const [hPackages, setHPackages] = useState('');
-  const [hCondition, setHCondition] = useState('intact');
-  const [hContainer, setHContainer] = useState('');
-  const [hSeal, setHSeal] = useState('');
-  const [hRemarks, setHRemarks] = useState('');
 
   const [msg, setMsg] = useState('');
 
@@ -123,30 +117,6 @@ export function WarehouseWorkspacePage() {
       setDocFile(null);
       setDocTitle('');
       toast.success('Document uploaded privately');
-      refresh();
-    },
-    onError: (e) => toast.error(e),
-  });
-
-  const handover = useMutation({
-    mutationFn: () =>
-      api('/warehouse/handover', {
-        method: 'POST',
-        body: {
-          receiverName: hReceiver,
-          receiverOrg: hOrg || null,
-          packages: hPackages ? Number(hPackages) : null,
-          condition: hCondition || null,
-          containerNo: hContainer || null,
-          sealNo: hSeal || null,
-          remarks: hRemarks || null,
-        },
-      }),
-    onSuccess: () => {
-      setHReceiver('');
-      setHOg('');
-      setHRemarks('');
-      toast.success('Handover reported – awaiting receiving party acknowledgement');
       refresh();
     },
     onError: (e) => toast.error(e),
@@ -317,36 +287,26 @@ export function WarehouseWorkspacePage() {
             </form>
           </Card>
 
-          <Card title="Digital handover &amp; completion">
-            <form
-              className="space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                handover.mutate();
-              }}
-            >
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Receiving party name" required>{(id) => <Input id={id} value={hReceiver} onChange={(e) => setHReceiver(e.target.value)} required />}</Field>
-                <Field label="Receiving company">{(id) => <Input id={id} value={hOrg} onChange={(e) => setHOg(e.target.value)} />}</Field>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Packages handed over">{(id) => <Input id={id} type="number" min={0} value={hPackages} onChange={(e) => setHPackages(e.target.value)} />}</Field>
-                <Field label="Condition">{(id) => <Input id={id} value={hCondition} onChange={(e) => setHCondition(e.target.value)} />}</Field>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Container no.">{(id) => <Input id={id} value={hContainer} onChange={(e) => setHContainer(e.target.value)} />}</Field>
-                <Field label="Seal no.">{(id) => <Input id={id} value={hSeal} onChange={(e) => setHSeal(e.target.value)} />}</Field>
-              </div>
-              <Field label="Handover remarks">{(id) => <Textarea id={id} value={hRemarks} onChange={(e) => setHRemarks(e.target.value)} />}</Field>
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" loading={handover.isPending}>Report handover</Button>
-                <Button variant="secondary" loading={complete.isPending} onClick={() => complete.mutate()}>
-                  Mark assignment completed
-                </Button>
-              </div>
-            </form>
+          <Card title="Completion">
+            <p className="text-sm text-slate-600">Mark the assignment completed when your part is done. Handovers to your facility must be acknowledged and any dispute resolved first.</p>
+            <Button className="mt-3" variant="secondary" loading={complete.isPending} onClick={() => complete.mutate()}>
+              Mark assignment completed
+            </Button>
           </Card>
         </div>
+      )}
+
+      {accepted && (
+        <HandoverPanel
+          side="warehouse"
+          handovers={d.handovers}
+          ownDocs={d.documents.filter((x) => x.uploaderType === 'warehouse' && x.status !== 'superseded')}
+          refreshKeys={[['warehouse-ws']]}
+          initiatePath="/warehouse/custody"
+          receivers={['transporter', 'forwarder', 'external']}
+          defaults={{ location: d.assignment.facilityName, packages: d.shipment.packages }}
+          emptyText="Cargo arriving from the transporter appears here for you to accept, accept with a discrepancy, or dispute. Report handovers out of your facility here too."
+        />
       )}
 
       <Card title="Documents &amp; evidence">

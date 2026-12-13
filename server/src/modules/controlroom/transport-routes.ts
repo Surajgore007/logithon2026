@@ -10,6 +10,7 @@ import { badRequest } from '../../lib/errors';
 import { param, parse } from '../../lib/http';
 import { upload } from '../documents/routes';
 import type { Principal } from './context';
+import { mountPartnerCustody } from './custody-routes';
 import { signFileLink } from './files';
 import * as t from './transport';
 import { endTransportSession, openTransportInvitation, requireTransporterSession, sendTransportCode, TRANSPORT_COOKIE, transportCookieOptions, verifyTransportCode } from './transport-access';
@@ -71,6 +72,7 @@ transporterRouter.post('/logout', async (req, res) => {
 transporterRouter.use(requireTransporterSession);
 const A = (req: Request) => T(req).assignmentId;
 
+mountPartnerCustody(transporterRouter, T);
 transporterRouter.get('/workspace', async (req, res) => res.json({ me: { name: T(req).name, businessName: T(req).orgName }, ...(await t.assignmentDetail(T(req), A(req))) }));
 transporterRouter.post('/respond', async (req, res) => {
   const b = parse(transportRespondSchema, req.body);

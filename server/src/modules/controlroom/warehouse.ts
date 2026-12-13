@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIVE_WAREHOUSE_STATUSES, WAREHOUSE_DOC_TYPE_IDS, warehouseHandoverSchema, warehouseInviteSchema,
@@ -7,7 +7,7 @@ import {
 import { config } from '../../config';
 import { afterCommit, db, tx } from '../../db/client';
 import {
-  crDocuments, exportShipments, warehouseAssignments, warehouseHandovers, warehouseInvitations,
+  crDocuments, exportShipments, custodyHandovers, warehouseAssignments, warehouseInvitations,
   warehouseMessages, warehouseMilestones, warehouseSessions,
 } from '../../db/schema';
 import { randomToken, sha256 } from '../../lib/crypto';
@@ -17,6 +17,7 @@ import { channelModes, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
 import { exporterShipment, recordEvent, safeFilename, verifyFileType, type Principal, type WarehousePrincipal } from './context';
+import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
 
 type Exporter = Extract<Principal, { type: 'exporter' }>;
@@ -262,7 +263,7 @@ export async function warehouseAssignmentDetail(p: Party, assignmentId: string) 
   const [invs, milestones, handovers, messages, allDocs] = await Promise.all([
     db().select().from(warehouseInvitations).where(eq(warehouseInvitations.assignmentId, a.id)).orderBy(desc(warehouseInvitations.createdAt)),
     db().select().from(warehouseMilestones).where(eq(warehouseMilestones.assignmentId, a.id)).orderBy(desc(warehouseMilestones.occurredAt)),
-    db().select().from(warehouseHandovers).where(eq(warehouseHandovers.assignmentId, a.id)).orderBy(desc(warehouseHandovers.createdAt)),
+    custody.assignmentHandovers(p, 'warehouse', a.id),
     db().select().from(warehouseMessages).where(eq(warehouseMessages.assignmentId, a.id)).orderBy(desc(warehouseMessages.createdAt)),
     db().select().from(crDocuments).where(eq(crDocuments.shipmentId, a.shipmentId)).orderBy(desc(crDocuments.createdAt)),
   ]);
@@ -367,6 +368,7 @@ export async function recordWarehouseMilestone(w: WarehousePrincipal, assignment
         idempotencyKey: input.idempotencyKey ?? null,
         source,
         recordedByName: label(w),
+        ...custody.geoColumns(input.geo),
       })
       .returning();
 
@@ -390,80 +392,33 @@ export async function recordWarehouseMilestone(w: WarehousePrincipal, assignment
   });
 }
 
+/** Warehouse reports a handover out of the facility. Same custody engine as every other party. */
 export async function recordWarehouseHandover(w: WarehousePrincipal, assignmentId: string, input: z.infer<typeof warehouseHandoverSchema>) {
-  return tx(async () => {
-    const a = await assignmentFor(w, assignmentId, { lock: true });
-    requireStatus(a, 'accepted');
-    const doc = input.documentId ? await warehouseDocOnAssignment(a, input.documentId) : null;
-    const [h] = await db()
-      .insert(warehouseHandovers)
-      .values({
-        id: newId('whnd'),
-        assignmentId: a.id,
-        receiverName: input.receiverName,
-        receiverOrg: input.receiverOrg ?? null,
-        handedAt: input.handedAt ?? new Date(),
-        packages: input.packages ?? null,
-        condition: input.condition ?? null,
-        containerNo: input.containerNo ?? null,
-        sealNo: input.sealNo ?? null,
-        remarks: input.remarks ?? null,
-        documentId: doc?.id ?? null,
-        recordedByName: label(w),
-        ackStatus: 'awaiting',
-      })
-      .returning();
-    await recordEvent(w, {
-      shipmentId: a.shipmentId,
-      eventType: 'warehouse.handover_reported',
-      summary: `Warehouse reported cargo handover to ${input.receiverName}${input.receiverOrg ? ` (${input.receiverOrg})` : ''} – awaiting acknowledgement`,
-      source: doc ? 'warehouse_evidence' : 'warehouse_reported',
-      occurredAt: input.handedAt ?? null,
-      documentId: doc?.id ?? null,
-      remarks: input.remarks ?? null,
-      exporterActionRequired: true,
-    });
-    return h!;
+  const a = await assignmentFor(w, assignmentId);
+  requireStatus(a, 'accepted');
+  return custody.initiateHandover(w, a.shipmentId, {
+    toType: input.receiverType, toName: input.receiverName, toOrg: input.receiverOrg ?? null, location: input.location ?? a.facilityName, handedAt: (input.handedAt ?? new Date()).toISOString(),
+    packages: input.packages ?? null, packageType: null, quantity: null, quantityUnit: null, vehicleRegNo: null, containerNo: input.containerNo ?? null, sealNo: input.sealNo ?? null,
+    condition: input.condition ?? null, remarks: input.remarks ?? null, documentIds: input.documentId ? [input.documentId] : [], geo: input.geo ?? null, idempotencyKey: null,
   });
 }
 
+/** Legacy acknowledgement endpoint, now a wrapper over the custody engine. */
 export async function ackWarehouseHandover(e: Exporter, assignmentId: string, handoverId: string, decision: 'acknowledge' | 'dispute' | 'resolve', note: string | null) {
-  return tx(async () => {
-    const a = await assignmentFor(e, assignmentId, { lock: true });
-    const [h] = await db().select().from(warehouseHandovers).where(and(eq(warehouseHandovers.id, handoverId), eq(warehouseHandovers.assignmentId, a.id))).for('update');
-    if (!h) throw notFound('Handover');
-    if (decision === 'resolve' && h.ackStatus !== 'disputed') throw conflict('Only a disputed handover can be marked resolved');
-    if ((decision === 'acknowledge' || decision === 'dispute') && h.ackStatus !== 'awaiting') throw conflict('This handover has already been responded to');
-
-    const ackStatus = decision === 'acknowledge' ? 'acknowledged' : decision === 'dispute' ? 'disputed' : 'resolved';
-    const [updated] = await db()
-      .update(warehouseHandovers)
-      .set({ ackStatus, ackByName: label(e), ackAt: new Date(), ackNote: note ?? null })
-      .where(eq(warehouseHandovers.id, h.id))
-      .returning();
-
-    await recordEvent(e, {
-      shipmentId: a.shipmentId,
-      eventType: `warehouse.handover_${ackStatus}`,
-      summary:
-        ackStatus === 'acknowledged'
-          ? `Receiving party acknowledged warehouse handover (${h.receiverName})`
-          : ackStatus === 'disputed'
-            ? `Warehouse handover disputed by exporter`
-            : `Warehouse handover dispute resolved`,
-      source: ackStatus === 'disputed' ? 'handover_disputed' : 'receiving_party_ack',
-      remarks: note ?? null,
-    });
-    return updated!;
-  });
+  const a = await assignmentFor(e, assignmentId);
+  const [h] = await db().select().from(custodyHandovers).where(and(or(eq(custodyHandovers.id, handoverId), eq(custodyHandovers.legacyId, handoverId)), eq(custodyHandovers.fromAssignmentId, a.id)));
+  if (!h) throw notFound('Handover');
+  if (decision === 'resolve') return custody.resolveHandover(e, h.id, { outcome: 'receipt_confirmed', remarks: note && note.length >= 3 ? note : 'Resolved by the exporter', idempotencyKey: null });
+  return custody.decideHandover(e, h.id, { decision: decision === 'acknowledge' ? 'accept' : 'dispute', remarks: note ?? (decision === 'dispute' ? 'Disputed by the exporter' : null), documentIds: [], receivedPackages: null, receivedQuantity: null, receivedCondition: null, receivedSealNo: null, geo: null, idempotencyKey: null });
 }
 
 export async function completeWarehouseAssignment(w: WarehousePrincipal, assignmentId: string) {
   return tx(async () => {
     const a = await assignmentFor(w, assignmentId, { lock: true });
     requireStatus(a, 'accepted');
-    const handovers = await db().select().from(warehouseHandovers).where(eq(warehouseHandovers.assignmentId, a.id));
-    if (handovers.some((h) => h.ackStatus === 'disputed')) throw conflict('A handover is currently disputed. Resolve the dispute before completing.');
+    const handovers = await custody.assignmentHandovers(w, 'warehouse', a.id);
+    if (handovers.some((h) => h.discrepancyStatus === 'open' && h.state === 'disputed')) throw conflict('A handover is currently disputed. Resolve the dispute before completing.');
+    if (handovers.some((h) => h.state === 'pending' && h.toAssignmentId === a.id)) throw conflict('A handover to your facility is still awaiting your acknowledgement.');
     const [updated] = await db().update(warehouseAssignments).set({ status: 'completed', updatedAt: new Date() }).where(eq(warehouseAssignments.id, a.id)).returning();
     await recordEvent(w, {
       shipmentId: a.shipmentId,
@@ -547,7 +502,7 @@ export async function uploadWarehouseDocument(
 export async function docForWarehouse(w: WarehousePrincipal, documentId: string) {
   const [d] = await db().select().from(crDocuments).where(eq(crDocuments.id, documentId));
   if (!d || d.shipmentId !== w.shipmentId) throw notFound('Document');
-  const ok = d.warehouseAssignmentId === w.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithWarehouse);
+  const ok = d.warehouseAssignmentId === w.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithWarehouse) || (await custody.custodyEvidenceVisible('warehouse', w.assignmentId, d.id));
   if (!ok) throw notFound('Document');
   return d;
 }

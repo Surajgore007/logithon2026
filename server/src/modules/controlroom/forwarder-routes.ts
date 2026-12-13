@@ -7,6 +7,7 @@ import { badRequest } from '../../lib/errors';
 import { param, parse } from '../../lib/http';
 import { upload } from '../documents/routes';
 import type { Principal } from './context';
+import { mountPartnerCustody } from './custody-routes';
 import { signFileLink } from './files';
 import * as f from './forwarder';
 import {
@@ -57,6 +58,7 @@ forwarderRouter.post('/logout', async (req, res) => {
   res.json({ ok: true });
 });
 forwarderRouter.use(requireForwarderSession);
+mountPartnerCustody(forwarderRouter, F);
 forwarderRouter.get('/workspace', async (req, res) => res.json({ me: { name: F(req).name, businessName: F(req).orgName }, ...(await f.forwarderAssignmentDetail(F(req), A(req))) }));
 forwarderRouter.post('/respond', async (req, res) => {
   const b = parse(forwarderRespondSchema, req.body);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../../db/client';
 import {
   brokerAssignments, brokerInvitations, crDocuments, customsMilestones, customsRequests, exportShipments, forwarderAssignments, forwarderBookings, forwarderMilestones,
-  shipmentEvents, transportAssignments, transportHandovers, transportIssues, transportMilestones, warehouseAssignments, warehouseHandovers, warehouseMilestones,
+  shipmentEvents, transportAssignments, custodyHandovers, transportIssues, transportMilestones, warehouseAssignments, warehouseMilestones,
 } from '../../db/schema';
 import type { Principal } from './context';
 
@@ -45,7 +45,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 async function loadOrg(orgId: string) {
   const shipments = await db().select().from(exportShipments).where(eq(exportShipments.orgId, orgId));
   const ids = shipments.map((s) => s.id);
-  if (!ids.length) return { shipments, ids, b: [], binv: [], ta: [], wa: [], fa: [], tm: [], wm: [], fm: [], cm: [], cr: [], th: [], wh: [], ti: [], fb: [], docs: [] };
+  if (!ids.length) return { shipments, ids, b: [], binv: [], ta: [], wa: [], fa: [], tm: [], wm: [], fm: [], cm: [], cr: [], ch: [] as (typeof custodyHandovers.$inferSelect)[], ti: [], fb: [], docs: [] };
   const [b, ta, wa, fa, tm, wm, fm, cm, cr, ti, fb, docs] = await Promise.all([
     db().select().from(brokerAssignments).where(inArray(brokerAssignments.shipmentId, ids)),
     db().select().from(transportAssignments).where(inArray(transportAssignments.shipmentId, ids)),
@@ -61,9 +61,8 @@ async function loadOrg(orgId: string) {
     db().select({ id: crDocuments.id, shipmentId: crDocuments.shipmentId, uploaderType: crDocuments.uploaderType, uploaderId: crDocuments.uploaderId, createdAt: crDocuments.createdAt }).from(crDocuments).where(inArray(crDocuments.shipmentId, ids)),
   ]);
   const binv = b.length ? await db().select().from(brokerInvitations).where(inArray(brokerInvitations.assignmentId, b.map((x) => x.id))) : [];
-  const th = ta.length ? await db().select().from(transportHandovers).where(inArray(transportHandovers.assignmentId, ta.map((x) => x.id))) : [];
-  const wh = wa.length ? await db().select().from(warehouseHandovers).where(inArray(warehouseHandovers.assignmentId, wa.map((x) => x.id))) : [];
-  return { shipments, ids, b, binv, ta, wa, fa, tm, wm, fm, cm, cr, th, wh, ti, fb, docs };
+  const ch = await db().select().from(custodyHandovers).where(inArray(custodyHandovers.shipmentId, ids));
+  return { shipments, ids, b, binv, ta, wa, fa, tm, wm, fm, cm, cr, ch, ti, fb, docs };
 }
 type Data = Awaited<ReturnType<typeof loadOrg>>;
 
@@ -91,11 +90,12 @@ function attentionItems(d: Data): Attention[] {
     if (['invited', 'awaiting_response'].includes(p.status) && now - +p.createdAt > RESPONSE_SLA_HOURS * HOUR)
       out.push({ shipmentId: p.shipmentId, ref: ref(p.shipmentId), category: 'partner_unresponsive', title: `${p.name} has not responded`, detail: `Invited ${Math.floor((now - +p.createdAt) / DAY)} day(s) ago as ${p.kind}`, since: p.createdAt });
   }
-  const th = d.th.map((h) => ({ ...h, shipmentId: d.ta.find((a) => a.id === h.assignmentId)?.shipmentId ?? '', who: 'transporter' }));
-  const wh = d.wh.map((h) => ({ ...h, shipmentId: d.wa.find((a) => a.id === h.assignmentId)?.shipmentId ?? '', who: 'warehouse / CFS' }));
-  for (const h of [...th, ...wh]) {
-    if (h.ackStatus === 'awaiting') out.push({ shipmentId: h.shipmentId, ref: ref(h.shipmentId), category: 'unacknowledged_handover', title: 'Handover awaiting your acknowledgement', detail: `Reported by ${h.who} to ${h.receiverName}`, since: h.createdAt });
-    if (h.ackStatus === 'disputed') out.push({ shipmentId: h.shipmentId, ref: ref(h.shipmentId), category: 'dispute', title: 'Handover disputed and unresolved', detail: h.ackNote ?? `Handover reported by ${h.who}`, since: h.ackAt ?? h.createdAt });
+  for (const h of d.ch) {
+    const yours = h.toType === 'external' || h.toType === 'exporter';
+    if (h.state === 'pending')
+      out.push({ shipmentId: h.shipmentId, ref: ref(h.shipmentId), category: 'unacknowledged_handover', title: yours ? 'Handover awaiting your acknowledgement' : `Handover awaiting acknowledgement by ${h.toName}`, detail: `${h.ref}: reported by ${h.fromName}`, since: h.createdAt });
+    if (h.discrepancyStatus === 'open')
+      out.push({ shipmentId: h.shipmentId, ref: ref(h.shipmentId), category: 'dispute', title: h.state === 'disputed' ? 'Handover disputed and unresolved' : 'Handover received with an open discrepancy', detail: `${h.ref}: ${h.decisionRemarks ?? `${h.fromName} → ${h.toName}`}`, since: h.decidedAt ?? h.createdAt });
   }
   for (const m of d.wm) if (m.type === 'shortage_damage_reported') out.push({ shipmentId: m.shipmentId, ref: ref(m.shipmentId), category: 'dispute', title: 'Shortage or damage reported at warehouse', detail: m.remarks ?? 'Reported by warehouse / CFS', since: m.occurredAt });
   for (const i of d.ti) if (!['resolved', 'closed'].includes(i.status)) out.push({ shipmentId: i.shipmentId, ref: ref(i.shipmentId), category: 'transport_issue', title: `Transport issue: ${i.category.replace(/_/g, ' ')}`, detail: i.description.slice(0, 160), since: i.createdAt });
@@ -138,7 +138,7 @@ function applyFilter(d: Data, f: AnalyticsFilter): Data {
   const b = by(d.b);
   return {
     shipments: keep, ids: [...ids], b, binv: d.binv.filter((i) => b.some((x) => x.id === i.assignmentId)), ta, wa, fa: by(d.fa), tm: by(d.tm), wm: by(d.wm), fm: by(d.fm), cm: by(d.cm), cr: by(d.cr),
-    th: d.th.filter((h) => ta.some((a) => a.id === h.assignmentId)), wh: d.wh.filter((h) => wa.some((a) => a.id === h.assignmentId)), ti: by(d.ti), fb: by(d.fb), docs: by(d.docs),
+    ch: by(d.ch), ti: by(d.ti), fb: by(d.fb), docs: by(d.docs),
   };
 }
 
@@ -207,8 +207,8 @@ export async function operationalAnalytics(e: Exporter, f: AnalyticsFilter) {
     partnerResponseHours: stat(responseHours),
     pendingPartnerResponses: pa.filter((p) => ['invited', 'awaiting_response'].includes(p.status)).length,
     openBrokerRequests: d.cr.filter((r) => r.status === 'open').length,
-    unacknowledgedHandovers: [...d.th, ...d.wh].filter((h) => h.ackStatus === 'awaiting').length,
-    disputes: [...d.th, ...d.wh].filter((h) => h.ackStatus === 'disputed').length,
+    unacknowledgedHandovers: d.ch.filter((h) => h.state === 'pending').length,
+    disputes: d.ch.filter((h) => h.discrepancyStatus === 'open').length,
     openTransportIssues: d.ti.filter((i) => !['resolved', 'closed'].includes(i.status)).length,
     attention,
     recentActivity: events.map((ev) => ({ ...ev, ref: ref(ev.shipmentId) })),
@@ -239,8 +239,8 @@ export async function partnerPerformance(e: Exporter, f: Pick<AnalyticsFilter, '
       : p0.kind === 'forwarder' ? d.fm.filter((m) => ids.has(m.assignmentId))
       : [];
     const entryLag = ms.map((m) => Math.max(0, (+m.recordedAt - +m.occurredAt) / HOUR));
-    const handovers = p0.kind === 'transporter' ? d.th.filter((h) => ids.has(h.assignmentId)) : p0.kind === 'warehouse' ? d.wh.filter((h) => ids.has(h.assignmentId)) : [];
-    const ack = handovers.filter((h) => h.ackAt).map((h) => (+h.ackAt! - +h.createdAt) / HOUR);
+    const handovers = d.ch.filter((h) => h.fromType === p0.kind && h.fromAssignmentId && ids.has(h.fromAssignmentId) && h.state !== 'cancelled');
+    const ack = handovers.filter((h) => h.decidedAt).map((h) => (+h.decidedAt! - +h.createdAt) / HOUR);
     const docs = d.docs.filter((x) => ids.has(x.uploaderId)).length;
     const accepted = list.filter((p) => ['accepted', 'completed'].includes(p.status)).length;
     return {
@@ -257,7 +257,7 @@ export async function partnerPerformance(e: Exporter, f: Pick<AnalyticsFilter, '
       milestonesWithEvidence: ms.filter((m) => m.documentId).length,
       handoversReported: handovers.length,
       handoverAckHours: stat(ack),
-      disputes: handovers.filter((h) => h.ackStatus === 'disputed' || h.ackStatus === 'resolved').length,
+      disputes: handovers.filter((h) => h.state === 'disputed' || h.state === 'acknowledged_with_discrepancy').length,
       documentsUploaded: docs,
       enoughData: list.length >= MIN_SAMPLE,
     };
@@ -268,8 +268,8 @@ export async function partnerPerformance(e: Exporter, f: Pick<AnalyticsFilter, '
     definitions: {
       responseHours: 'Hours from the invitation to the partner accepting or rejecting.',
       updateEntryLagHours: 'Hours between the time a partner says an event happened and when they recorded it. Lower means more timely updates. Partner-reported, not independently verified.',
-      handoverAckHours: 'Hours from a reported handover to your acknowledgement or dispute – this reflects your team as much as the partner.',
-      disputes: 'Handovers you disputed (including later resolved ones).',
+      handoverAckHours: 'Hours from a reported handover to the receiving party\'s decision (accept, accept with discrepancy, or dispute) – this reflects the receiver as much as the partner.',
+      disputes: 'Handovers sent by this partner that the receiver disputed or accepted with a discrepancy (including later resolved ones).',
       note: `Averages need at least ${MIN_SAMPLE} observations. Partners differ in responsibility and shipment complexity, so compare partners of the same type only.`,
     },
   };

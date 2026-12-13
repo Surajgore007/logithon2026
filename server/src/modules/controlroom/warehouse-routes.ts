@@ -10,6 +10,7 @@ import { badRequest } from '../../lib/errors';
 import { param, parse } from '../../lib/http';
 import { upload } from '../documents/routes';
 import type { Principal } from './context';
+import { mountPartnerCustody } from './custody-routes';
 import { signFileLink } from './files';
 import * as w from './warehouse';
 import {
@@ -68,6 +69,7 @@ warehouseRouter.post('/logout', async (req, res) => {
 
 warehouseRouter.use(requireWarehouseSession);
 
+mountPartnerCustody(warehouseRouter, W);
 warehouseRouter.get('/workspace', async (req, res) => res.json({ me: { name: W(req).name, businessName: W(req).orgName }, ...(await w.warehouseAssignmentDetail(W(req), A(req))) }));
 warehouseRouter.post('/respond', async (req, res) => {
   const b = parse(warehouseRespondSchema, req.body);

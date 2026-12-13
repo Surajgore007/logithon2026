@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/index.mjs": { "includeFiles": "server/drizzle/**", "maxDuration": 60 }
+  },
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/index.mjs" },
+    { "source": "/healthz", "destination": "/api/index.mjs" },
+    { "source": "/:path((?!assets/).*)", "destination": "/index.html" }
+  ],
+  "crons": [{ "path": "/api/cron/tick", "schedule": "0 3 * * *" }]
+}

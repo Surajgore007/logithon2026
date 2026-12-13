@@ -4,6 +4,7 @@ import { FORWARDER_ASSIGNMENT_STATUSES, FORWARDER_MILESTONES, forwarderMilestone
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDate, fmtDateTime } from '@/lib/format';
 import { LIVE_MS } from '@/lib/hooks';
+import { HandoverPanel, type HandoverView } from '@/components/custody';
 import { modeLabel } from '@/components/shipment';
 import { Badge, Button, Card, CargoSyncMark, ErrorState, Field, Input, Notice, Select, Spinner, Textarea, useToast } from '@/components/ui';
 
@@ -79,6 +80,7 @@ export function ForwarderWorkspacePage() {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ['forwarder-ws'], queryFn: () => api<Workspace>('/forwarder/workspace', { anonymous: true }), refetchInterval: LIVE_MS, retry: false });
+  const custodyQ = useQuery({ queryKey: ['forwarder-custody'], queryFn: () => api<HandoverView[]>('/forwarder/custody', { anonymous: true }), enabled: q.isSuccess, refetchInterval: LIVE_MS });
   const refresh = () => void qc.invalidateQueries({ queryKey: ['forwarder-ws'] });
 
   const [rejectReason, setRejectReason] = useState('');
@@ -417,6 +419,18 @@ export function ForwarderWorkspacePage() {
             </div>
           )}
         </Card>
+
+        {(accepted || a.status === 'completed') && (
+          <HandoverPanel
+            side="forwarder"
+            handovers={custodyQ.data ?? []}
+            ownDocs={ownDocs}
+            refreshKeys={[['forwarder-custody'], ['forwarder-ws']]}
+            initiatePath={accepted ? '/forwarder/custody' : undefined}
+            receivers={['external']}
+            emptyText="Cargo handed to you by the transporter or CFS appears here for you to accept, accept with a discrepancy, or dispute."
+          />
+        )}
 
         <Card title="Documents">
           {(accepted || a.status === 'completed') && (

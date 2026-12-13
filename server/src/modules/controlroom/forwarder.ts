@@ -16,6 +16,7 @@ import { channelModes, send } from '../../platform/channels';
 import { scanBuffer } from '../../platform/scanner';
 import { storage } from '../../platform/storage';
 import { exporterShipment, recordEvent, safeFilename, verifyFileType, type ForwarderPrincipal, type Principal } from './context';
+import * as custody from './custody';
 import { inviteDeliveryAvailable } from './service';
 
 /**
@@ -277,7 +278,7 @@ export async function recordForwarderMilestone(f: ForwarderPrincipal, assignment
     const source = docId ? 'forwarder_evidence' : 'forwarder_reported';
     const [m] = await db()
       .insert(forwarderMilestones)
-      .values({ id: newId('fms'), assignmentId: a.id, shipmentId: a.shipmentId, type: input.type, occurredAt, location: input.location, remarks: input.remarks, documentId: docId, idempotencyKey: input.idempotencyKey, source, recordedByName: label(f) })
+      .values({ id: newId('fms'), assignmentId: a.id, shipmentId: a.shipmentId, type: input.type, occurredAt, location: input.location, remarks: input.remarks, documentId: docId, idempotencyKey: input.idempotencyKey, source, recordedByName: label(f), ...custody.geoColumns(input.geo) })
       .returning();
     await recordEvent(f, {
       shipmentId: a.shipmentId, eventType: `forwarder.milestone.${input.type}`, summary: `${forwarderMilestoneLabel(input.type)}${input.location ? ` – ${input.location}` : ''}`,
@@ -348,7 +349,7 @@ export async function uploadForwarderDocument(
 export async function docForForwarder(f: ForwarderPrincipal, documentId: string) {
   const [d] = await db().select().from(crDocuments).where(eq(crDocuments.id, documentId));
   if (!d || d.shipmentId !== f.shipmentId) throw notFound('Document');
-  const ok = d.forwarderAssignmentId === f.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithForwarder);
+  const ok = d.forwarderAssignmentId === f.assignmentId || (d.uploaderType === 'exporter' && d.sharedWithForwarder) || (await custody.custodyEvidenceVisible('forwarder', f.assignmentId, d.id));
   if (!ok) throw notFound('Document');
   return d;
 }

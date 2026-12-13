@@ -19,7 +19,8 @@
     "lint": "eslint .",
     "test": "npm run test -w shared && npm run test -w server",
     "e2e": "playwright test",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "build:vercel": "npm run build -w web && node server/scripts/bundle-vercel.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

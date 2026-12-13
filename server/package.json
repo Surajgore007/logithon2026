@@ -11,7 +11,10 @@
     "db:migrate": "tsx src/scripts/migrate-cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "registry:import": "tsx src/scripts/registry-import.ts"
+    "registry:import": "tsx src/scripts/registry-import.ts",
+    "demo:seed": "tsx src/scripts/demo-cli.ts seed",
+    "demo:links": "tsx src/scripts/demo-cli.ts links",
+    "demo:reset": "tsx src/scripts/demo-cli.ts reset"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

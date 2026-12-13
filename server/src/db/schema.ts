@@ -12,8 +12,8 @@ import type { PartyPermissions } from '@softlink/shared';
  *  - `is_demo` marks demo rows so production can refuse demo logins
  */
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
-const created = () => ts('created_at').notNull().defaultNow();
-const updated = () => ts('updated_at').notNull().defaultNow();
+const created = () => ts('created_at').notNull().defaultNow().$defaultFn(() => new Date());
+const updated = () => ts('updated_at').notNull().defaultNow().$defaultFn(() => new Date());
 const money = (name: string) => bigint(name, { mode: 'number' });
 const textArr = (name: string) => text(name).array().notNull().default(sql`'{}'::text[]`);
 
@@ -392,7 +392,7 @@ export const tasks = pgTable('tasks', {
   acceptedAt: ts('accepted_at'),
   startedAt: ts('started_at'),
   completedAt: ts('completed_at'),
-  lastActivityAt: ts('last_activity_at').notNull().defaultNow(),
+  lastActivityAt: ts('last_activity_at').notNull().defaultNow().$defaultFn(() => new Date()),
   version: integer('version').notNull().default(1),
   createdAt: created(),
 }, (t) => [index('tasks_shp_idx').on(t.shipmentId), index('tasks_assignee_idx').on(t.assigneeOrgId, t.status)]);
@@ -689,7 +689,7 @@ export const jobs = pgTable('jobs', {
   status: text('status').notNull().default('queued'), // queued | running | done | failed | dead
   attempts: integer('attempts').notNull().default(0),
   maxAttempts: integer('max_attempts').notNull().default(5),
-  runAt: ts('run_at').notNull().defaultNow(),
+  runAt: ts('run_at').notNull().defaultNow().$defaultFn(() => new Date()),
   lockedAt: ts('locked_at'),
   lockedBy: text('locked_by'),
   lastError: text('last_error'),
@@ -1183,6 +1183,11 @@ export const transportMilestones = pgTable('transport_milestones', {
   correctsId: text('corrects_id'),
   correctionReason: text('correction_reason'),
   recordedByName: text('recorded_by_name').notNull(),
+  lat: doublePrecision('lat'),
+  lng: doublePrecision('lng'),
+  accuracyM: integer('accuracy_m'),
+  locationSource: text('location_source'), // device | user — never treated as GPS verification
+  locationCapturedAt: ts('location_captured_at'),
 }, (t) => [index('tms_asg_idx').on(t.assignmentId)]);
 
 export const transportHandovers = pgTable('transport_handovers', {
@@ -1309,6 +1314,11 @@ export const warehouseMilestones = pgTable('warehouse_milestones', {
   idempotencyKey: text('idempotency_key'),
   source: text('source').notNull(), // warehouse_reported | warehouse_evidence
   recordedByName: text('recorded_by_name').notNull(),
+  lat: doublePrecision('lat'),
+  lng: doublePrecision('lng'),
+  accuracyM: integer('accuracy_m'),
+  locationSource: text('location_source'), // device | user — never treated as GPS verification
+  locationCapturedAt: ts('location_captured_at'),
 }, (t) => [index('wms_asg_idx').on(t.assignmentId)]);
 
 export const warehouseHandovers = pgTable('warehouse_handovers', {
@@ -1362,7 +1372,7 @@ export const forwarderAssignments = pgTable('forwarder_assignments', {
   closedReason: text('closed_reason'),
   createdBy: text('created_by').notNull(),
   createdAt: created(),
-  updatedAt: ts('updated_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow().$defaultFn(() => new Date()),
 }, (t) => [
   index('fasg_ship_idx').on(t.shipmentId),
   uniqueIndex('fasg_one_active_uq').on(t.shipmentId).where(sql`status in ('invited','awaiting_response','accepted')`),
@@ -1438,6 +1448,11 @@ export const forwarderMilestones = pgTable('forwarder_milestones', {
   idempotencyKey: text('idempotency_key'),
   source: text('source').notNull(), // forwarder_reported | forwarder_evidence
   recordedByName: text('recorded_by_name').notNull(),
+  lat: doublePrecision('lat'),
+  lng: doublePrecision('lng'),
+  accuracyM: integer('accuracy_m'),
+  locationSource: text('location_source'), // device | user — never treated as GPS verification
+  locationCapturedAt: ts('location_captured_at'),
 }, (t) => [index('fms_asg_idx').on(t.assignmentId), uniqueIndex('fms_idem_uq').on(t.assignmentId, t.idempotencyKey)]);
 
 export const forwarderMessages = pgTable('forwarder_messages', {
@@ -1500,3 +1515,116 @@ export const externalEvents = pgTable('external_events', {
   payload: jsonb('payload'),
   receivedAt: created(),
 }, (t) => [uniqueIndex('xev_dedupe_uq').on(t.provider, t.dedupeKey), index('xev_ship_idx').on(t.shipmentId)]);
+
+
+// ── Trust, evidence & digital custody ────────────────────────────────────
+/**
+ * One physical transfer of cargo custody between two parties on a shipment.
+ * Only the receiving party (or the exporter on behalf of a receiver who is not
+ * on CargoSync) can move it out of `pending`. Every action is also written to
+ * the append-only custody_actions table.
+ */
+export const custodyHandovers = pgTable('custody_handovers', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  fromType: text('from_type').notNull(), // exporter | transporter | warehouse | forwarder
+  fromAssignmentId: text('from_assignment_id'),
+  fromName: text('from_name').notNull(),
+  toType: text('to_type').notNull(), // exporter | transporter | warehouse | forwarder | external
+  toAssignmentId: text('to_assignment_id'),
+  toName: text('to_name').notNull(),
+  toOrg: text('to_org'),
+  location: text('location'),
+  handedAt: ts('handed_at').notNull(),
+  packages: integer('packages'),
+  packageType: text('package_type'),
+  quantity: doublePrecision('quantity'),
+  quantityUnit: text('quantity_unit'),
+  vehicleRegNo: text('vehicle_reg_no'),
+  containerNo: text('container_no'),
+  sealNo: text('seal_no'),
+  condition: text('condition'),
+  remarks: text('remarks'),
+  documentIds: text('document_ids').array().notNull().default(sql`'{}'::text[]`),
+  lat: doublePrecision('lat'),
+  lng: doublePrecision('lng'),
+  accuracyM: integer('accuracy_m'),
+  locationSource: text('location_source'), // device | user — never treated as GPS verification
+  locationCapturedAt: ts('location_captured_at'),
+  state: text('state').notNull().default('pending'),
+  discrepancyStatus: text('discrepancy_status').notNull().default('none'), // none | open | resolved
+  receivedPackages: integer('received_packages'),
+  receivedQuantity: doublePrecision('received_quantity'),
+  receivedCondition: text('received_condition'),
+  receivedSealNo: text('received_seal_no'),
+  decisionRemarks: text('decision_remarks'),
+  decidedByType: text('decided_by_type'),
+  decidedByName: text('decided_by_name'),
+  decidedOnBehalf: boolean('decided_on_behalf').notNull().default(false),
+  decidedAt: ts('decided_at'),
+  resolutionOutcome: text('resolution_outcome'),
+  resolutionRemarks: text('resolution_remarks'),
+  resolvedByName: text('resolved_by_name'),
+  resolvedAt: ts('resolved_at'),
+  legacyTable: text('legacy_table'),
+  legacyId: text('legacy_id'),
+  version: integer('version').notNull().default(1),
+  createdByName: text('created_by_name').notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [
+  index('cho_ship_idx').on(t.shipmentId),
+  index('cho_from_idx').on(t.fromAssignmentId),
+  index('cho_to_idx').on(t.toAssignmentId),
+  uniqueIndex('cho_ref_uq').on(t.ref),
+  uniqueIndex('cho_legacy_uq').on(t.legacyTable, t.legacyId),
+]);
+
+/** Append-only history of every custody action (initiate, decide, respond, resolve, cancel). */
+export const custodyActions = pgTable('custody_actions', {
+  id: text('id').primaryKey(),
+  handoverId: text('handover_id').notNull().references(() => custodyHandovers.id),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  actorType: text('actor_type').notNull(),
+  actorId: text('actor_id'),
+  actorName: text('actor_name').notNull(),
+  onBehalf: boolean('on_behalf').notNull().default(false),
+  action: text('action').notNull(),
+  receivedPackages: integer('received_packages'),
+  remarks: text('remarks'),
+  documentIds: text('document_ids').array().notNull().default(sql`'{}'::text[]`),
+  detail: jsonb('detail'),
+  idempotencyKey: text('idempotency_key'),
+  createdAt: created(),
+}, (t) => [index('cact_ho_idx').on(t.handoverId), uniqueIndex('cact_idem_uq').on(t.handoverId, t.idempotencyKey)]);
+
+/** Results of the deterministic consistency rules. Derived data: replaced on every evaluation. */
+export const verificationChecks = pgTable('verification_checks', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  ruleId: text('rule_id').notNull(),
+  outcome: text('outcome').notNull(),
+  subjectType: text('subject_type').notNull(),
+  subjectId: text('subject_id'),
+  message: text('message').notNull(),
+  detail: jsonb('detail'),
+  evaluatedAt: ts('evaluated_at').notNull(),
+}, (t) => [index('vchk_ship_idx').on(t.shipmentId)]);
+
+/**
+ * A partner-reported milestone matched against an event received from an
+ * authenticated external provider feed. Only the server-side matcher writes
+ * these; no API accepts them from a client.
+ */
+export const externalCorroborations = pgTable('external_corroborations', {
+  id: text('id').primaryKey(),
+  shipmentId: text('shipment_id').notNull().references(() => exportShipments.id),
+  subjectTable: text('subject_table').notNull(),
+  subjectId: text('subject_id').notNull(),
+  externalEventId: text('external_event_id').notNull(),
+  provider: text('provider').notNull(),
+  outcome: text('outcome').notNull(), // consistent | conflicting
+  detail: jsonb('detail'),
+  checkedAt: created(),
+}, (t) => [index('xcor_ship_idx').on(t.shipmentId), uniqueIndex('xcor_uq').on(t.subjectTable, t.subjectId, t.externalEventId)]);

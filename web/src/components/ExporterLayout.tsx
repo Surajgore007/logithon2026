@@ -82,6 +82,11 @@ export function ExporterLayout() {
         )}
       </header>
       <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
+        {me?.isDemo && (
+          <p role="note" className="mb-5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            Demo account – the company, partners, shipments and documents here are fictional sample data, not real customer activity. Partner contacts use example addresses that cannot receive email.
+          </p>
+        )}
         <Outlet />
       </main>
       <footer className="mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">

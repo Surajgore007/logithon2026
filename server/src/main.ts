@@ -1,9 +1,7 @@
 import http from 'node:http';
-import { sql } from 'drizzle-orm';
 import { buildApp } from './app';
 import { config } from './config';
-import { closeDb, db, initDb } from './db/client';
-import { organizations } from './db/schema';
+import { closeDb, initDb } from './db/client';
 import { startScheduler, stopScheduler } from './jobs/scheduler';
 import { logger } from './lib/logger';
 import { registerNotificationListeners } from './modules/notifications/service';
@@ -19,15 +17,10 @@ async function main() {
   registerWebhookListener();
 
   if (config.autoSeed) {
-    const [{ n }] = (await db().select({ n: sql<number>`count(*)::int` }).from(organizations)) as [{ n: number }];
-    if (n === 0) {
-      logger.info('empty database – loading demo data (AUTO_SEED=true)');
-      const { seedDemo } = await import('./seed/demo');
-      const out = await seedDemo();
-      const { runSchedulerOnce } = await import('./jobs/scheduler');
-      await runSchedulerOnce();
-      logger.info({ password: out.password, admin: out.logins.admin, exporters: out.logins.exporters, driverLink: out.driverLink }, 'demo accounts');
-    }
+    // Opt-in (AUTO_SEED=true, never in production): creates the CargoSync demo tenant once; later starts find it and do nothing.
+    const { seedCargoSyncDemo } = await import('./seed/cargosync-demo');
+    const out = await seedCargoSyncDemo();
+    logger.info({ created: out.created, login: out.login.email }, out.created ? 'demo tenant created' : 'demo tenant already present');
   }
 
   const app = buildApp();
